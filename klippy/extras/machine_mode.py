@@ -14,6 +14,7 @@ PENDING_COMMANDS = frozenset((
     '', 'M105', 'M110', 'M112', 'M114', 'M115', 'M18', 'M84', 'M107',
     'STATUS', 'HELP', 'GET_POSITION', 'QUERY_ENDSTOPS', 'TURN_OFF_HEATERS',
     'LASER_OFF', 'GET_LASER_STATUS', 'GET_MACHINE_MODE', 'MACHINE_MODE_STATUS',
+    'LASER_DISARM', 'GET_MACHINE_SAFETY', 'DISARM_LASER', 'SAFETY_STATUS',
     'SET_MACHINE_MODE', 'PRINTER_MODE', 'LASER_MODE', 'CANCEL_TOOL_CHANGE',
     'CANCEL_MODE_CHANGE', 'RESTART', 'FIRMWARE_RESTART',
 ))
@@ -33,6 +34,16 @@ class MachineMode:
         self.printer = config.get_printer()
         self.mode = config.getchoice('mode', list(RESTRICTIONS), 'printer')
         self.pending_mode = None
+        shared = config.get('shared_fan_pin', None)
+        if shared is not None and self.mode == 'laser':
+            # Reserve the physical name at MCU command resolution so even
+            # aliases and duplicate_pin_override cannot assign this output.
+            pins = self.printer.lookup_object('pins')
+            pin = pins.parse_pin(shared)
+            if not pin['pin']:
+                raise config.error("Expected a physical shared_fan_pin")
+            resolver = pins.get_pin_resolver(pin['chip_name'])
+            resolver.reserve_pin(pin['pin'], 'laser mode (shared fan output)')
         self.z_mode = config.getchoice('laser_z_mode',
                                        ['disabled', 'relative'], 'disabled')
         self.z_speed = config.getfloat('laser_z_speed', 1., above=0.)

@@ -307,7 +307,10 @@ is always available):
 The optional [laser simulator](Config_Reference.md#laser) exposes these
 fields in the `laser` object, accessible in macros as `printer.laser`.
 
-- `state` is `disabled`, `idle`, `active`, or `fault`.
+- `state` is `disabled`, `idle`, `armed`, `active`, or `fault`.
+- `armed` is true while awaiting a simulation or running one.
+- `arm_timeout` is the configured arming window in seconds.
+- `interlock` is `unconfigured`, `unknown`, `open`, or `closed`.
 - `simulated_power` is the requested fraction from 0 to 1. It is zero
   outside the active state and does not measure physical output.
 - `simulation` is always true in this implementation.
