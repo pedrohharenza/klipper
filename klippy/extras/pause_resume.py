@@ -80,9 +80,10 @@ class PauseResume:
             gcmd.respond_info("Print is not paused, resume aborted")
             return
         velocity = gcmd.get_float('VELOCITY', self.recover_velocity)
-        self.gcode.run_script_from_command(
-            "RESTORE_GCODE_STATE NAME=PAUSE_STATE MOVE=1 MOVE_SPEED=%.4f"
-            % (velocity))
+        if not (self.sd_paused and self.v_sd.preview is not None):
+            self.gcode.run_script_from_command(
+                "RESTORE_GCODE_STATE NAME=PAUSE_STATE MOVE=1 MOVE_SPEED=%.4f"
+                % (velocity))
         self.send_resume_command()
         self.is_paused = False
     cmd_CLEAR_PAUSE_help = (
@@ -91,8 +92,11 @@ class PauseResume:
         self.is_paused = self.pause_command_sent = False
     cmd_CANCEL_PRINT_help = ("Cancel the current print")
     def cmd_CANCEL_PRINT(self, gcmd):
+        # M25 can pause the SD worker without setting sd_paused.
+        preview = self.v_sd and self.v_sd.preview
+        paused_preview = preview and preview.file_state == 'paused'
         self.printer.send_event('pause_resume:cancel')
-        if self.is_sd_active() or self.sd_paused:
+        if self.is_sd_active() or self.sd_paused or paused_preview:
             self.v_sd.do_cancel()
         else:
             gcmd.respond_info("action:cancel")

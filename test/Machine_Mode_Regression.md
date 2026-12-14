@@ -19,6 +19,7 @@ unittest result and process exit code.
 | `test_machine_mode.py` | Printer defaults, heaters, extrusion, homing, motion planning and focus limits |
 | `test_machine_mode_switching.py` | Macro visibility, saved modes, interrupted writes, cancellation, arming, interlocks and faults |
 | `test_conditional_config.py` | Include selection, calibration retention, endstops and shared pin conflicts |
+| `test_laser_gcode.py` | M3/M4/M5, S scaling, virtual XY moves, file isolation, pause, cancellation, faults and printer dispatch |
 
 The [Build test workflow](../.github/workflows/build-test.yaml) runs
 the host suite in the `machine-mode` job on pushes and pull requests.
@@ -78,6 +79,10 @@ throughout. Software tests cannot verify the electrical state of PC0.
       armed latches a fault. Closing it alone must leave the fault latched.
       After correcting the cause, verify `RESET_MACHINE_FAULT` returns
       to idle without arming.
+- [ ] With the laser disconnected, confirm laser mode and `[laser]` are
+      active. Use the [file preview](../docs/G-Codes.md#laser-file-preview)
+      through Mainsail. Verify progress, virtual XY changes and zero
+      physical motion. Check pause, rearming, resume and cancellation.
 - [ ] Stage printer mode, power off and restore the Sprite and CR Touch.
       Verify printer startup, saved calibration and normal cooling again.
       If recovery is needed, restore the matching hardware and backed-up

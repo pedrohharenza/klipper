@@ -1,0 +1,125 @@
+# Host-only interpreter for laser previews. Never dispatch input to Klipper.
+#
+# This file may be distributed under the terms of the GNU GPLv3 license.
+import math, re
+
+WORD = re.compile(r'([A-Z])\s*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))')
+COMMENT = re.compile(r'\([^()]*\)')
+PARAMS = {'M3': 'S', 'M4': 'S', 'M5': '', 'M2': '', 'M30': '',
+          'G0': 'XYFS', 'G1': 'XYFS', 'G90': '', 'G91': '', 'G92': 'XY',
+          'G17': '', 'G21': '', 'G94': '', 'S': 'S', 'F': 'F'}
+
+def parse_line(line, error):
+    # Parse the original text so duplicate words and malformed numbers
+    # cannot disappear during conversion to Klipper's parameter dictionary.
+    line = COMMENT.sub(' ', line.split(';', 1)[0]).strip().upper()
+    cmd = None
+    params = {}
+    while line:
+        match = WORD.match(line)
+        if match is None:
+            raise error("Malformed laser G-code: %s" % line[:80])
+        key, raw = match.groups()
+        line = line[match.end():].lstrip()
+        if cmd is None:
+            if key in ('G', 'M') and raw.isdigit():
+                cmd = key + (raw.lstrip('0') or '0')
+                if cmd not in PARAMS:
+                    raise error("Unsupported laser command %s" % cmd)
+                continue
+            cmd = key
+        if key not in PARAMS.get(cmd, '') or key in params:
+            raise error("Unexpected or duplicate %s in %s" % (key, cmd))
+        value = float(raw)
+        if not abs(value) < float('inf'):
+            raise error("Invalid laser G-code number")
+        params[key] = value
+    return cmd, params
+
+class LaserProgram:
+    def __init__(self, config, error):
+        self.error = error
+        self.s_max = config.getfloat('s_max', 1000.)
+        printer = config.getsection('printer')
+        self.velocity = printer.getfloat('max_velocity', 300.)
+        self.accel = printer.getfloat('max_accel', 2000.)
+        if not 0. < self.s_max < float('inf'):
+            raise config.error("s_max must be positive and finite")
+        self.reset()
+    def reset(self):
+        self.absolute = True
+        self.position = (0., 0.)
+        self.feed = 1500.
+        self.mode = 'off'
+        self.s = self.duration = 0.
+        self.moves = 0
+        self.last_move = None
+        self.ended = False
+    def process(self, line):
+        cmd, params = parse_line(line, self.error)
+        if cmd is None:
+            return None
+        if self.ended:
+            raise self.error("Command after laser program end")
+        if 'S' in params:
+            if not 0. <= params['S'] <= self.s_max:
+                raise self.error("Expected 0 <= S <= %g" % self.s_max)
+            self.s = params['S']
+        if 'F' in params:
+            if params['F'] / 60. <= 0.:
+                raise self.error("Laser feed rate must be positive")
+            self.feed = params['F']
+        if cmd in ('M3', 'M4'):
+            self.mode = 'constant' if cmd == 'M3' else 'dynamic'
+        elif cmd in ('M5', 'M2', 'M30'):
+            self.mode = 'off'
+            self.s = 0.
+            self.ended = cmd != 'M5'
+        elif cmd in ('G90', 'G91'):
+            self.absolute = cmd == 'G90'
+        elif cmd == 'G92':
+            if not params:
+                raise self.error("Expected X or Y on G92")
+            self.position = tuple(params.get(a, p)
+                                  for a, p in zip('XY', self.position))
+        elif cmd in ('G0', 'G1'):
+            self._move(cmd, params)
+        return cmd
+    def _move(self, cmd, params):
+        target = list(self.position)
+        for i, axis in enumerate('XY'):
+            if axis in params:
+                target[i] = params[axis]
+                if not self.absolute:
+                    target[i] += self.position[i]
+        distance = math.hypot(target[0] - self.position[0],
+                              target[1] - self.position[1])
+        # Independent rest-to-rest trapezoid (triangle for short moves).
+        # This is an estimate, with no junction blending or MCU timing.
+        speed = min(self.velocity, self.feed / 60.,
+                    math.sqrt(distance * self.accel))
+        duration = 0.
+        if distance:
+            if not speed:
+                raise self.error("Invalid laser preview speed")
+            duration = distance / speed + speed / self.accel
+            if not 0. < duration + self.duration < float('inf'):
+                raise self.error("Invalid laser preview duration")
+        mean_speed = distance / duration if duration else 0.
+        power = 0.
+        if cmd == 'G1' and distance and self.mode != 'off':
+            power = self.s / self.s_max
+            if self.mode == 'dynamic':
+                power *= min(1., mean_speed / (self.feed / 60.))
+        self.position = tuple(target)
+        self.moves += int(bool(distance))
+        self.duration += duration
+        self.last_move = {'command': cmd, 'position': self.position,
+                          'duration': duration, 'speed': mean_speed,
+                          'power': power, 'mode': self.mode}
+    def current_speed(self, remaining):
+        if not self.last_move or remaining <= 0.:
+            return 0.
+        elapsed = self.last_move['duration'] - remaining
+        return max(0., min(self.velocity, self.feed / 60.,
+                           self.accel * min(elapsed, remaining)))

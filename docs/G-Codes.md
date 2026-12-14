@@ -866,12 +866,72 @@ for more details on each of these parameters.
 ### [laser]
 
 These commands require the [laser simulator](Config_Reference.md#laser).
-They affect software state only. No command in this section controls
-an electrical output.
+Keep the physical laser disconnected. The simulator never drives PWM.
+
+#### Laser file preview
+
+In laser mode with `[laser]` and `[virtual_sdcard]`, upload a file in
+Mainsail. Run `LASER_ARM`, then start the file from the dashboard or use
+`SDCARD_PRINT_FILE FILENAME=example.gcode`. The file cannot arm itself.
+The interpreter simulates XY moves and never dispatches file commands
+to the machine. Follow byte progress in `virtual_sdcard.progress` and
+inspect [laser status](Status_Reference.md#laser) for move estimates.
+
+Use `PAUSE` to disarm. The preview counts the current segment as finished.
+After checking the cause, run `LASER_ARM` and then `RESUME` to continue
+at the next line with the saved mode, coordinates, feed and S value.
+Use `CANCEL_PRINT` to abandon the job. Seeking with M26 is disabled.
+Completion disarms even if the file omits M5.
+
+The following is an example **file** for the preview interpreter.
+
+```gcode
+G21
+G90
+G0 X5 Y5
+M4 S500
+G1 X15 F600
+G1 Y15 S250
+M5
+M2
+```
+
+Use one command per line. Supported words include `G0` and `G1` with
+X, Y, F and S, `G90` and `G91` for absolute and relative coordinates,
+`G92` with X or Y, and standalone F and S values. The preview starts
+at (0, 0) in absolute millimeters with a feed of 1500 mm/min. G17, G21
+and G94 are accepted. M2 or M30 ends the program. Only comments or blank
+lines may follow. Semicolon and simple parenthesized comments are supported.
+Unsupported commands, arcs, Z, extrusion, macros, invalid numbers and
+duplicate parameters stop the file with a fault.
+
+#### M3, M4, M5 and S
+
+- `M3 [S<value>]` selects constant simulated power.
+- `M4 [S<value>]` selects dynamic simulated power. For G1 the requested
+  fraction is scaled by the ratio of simulated to programmed speed.
+  The estimate accelerates from rest and decelerates to rest on each
+  segment. It omits corner blending and hardware synchronization.
+  Dynamic power is zero at rest. G0 travel reports zero in both modes.
+- `S<value>` sets the requested level from zero through `s_max` (default
+  1000). The initial value is zero. Omitting S retains the previous setting.
+- `M5` clears power and mode. Inside a file this permits further travel and
+  another M3 or M4. From the console it stops and disarms the whole preview.
+
+For an interactive check, run `LASER_ARM`, `M4 S500`, `GET_LASER_STATUS`
+and `M5`. While armed or in a console preview, G0 and G1 use virtual XY
+coordinates. Console preview commands replace the current segment
+immediately. Files wait for the estimated move duration.
+
+**Use the file preview for complete programs.** Disarmed console G0 and
+G1 commands without S retain normal physical movement, including after
+M5, a timeout or an interruption. Homing and manual focus are physical
+operations. Pasting a file into the console bypasses file isolation.
 
 #### LASER_ARM
 
-`LASER_ARM` permits one simulation in idle laser mode. Start it within
+`LASER_ARM` permits one timed simulation, console preview, file start
+or paused preview resume. Start it within
 `arm_timeout` seconds (default 60). A configured interlock must report
 closed. Arming alone leaves simulated power at zero.
 
@@ -901,8 +961,8 @@ most 1. Duration defaults to 1 second and must be greater than zero
 and at most 10 seconds. For example, `LASER_SIMULATE POWER=0.25 DURATION=3`
 reports 25 percent simulated power for three seconds.
 
-The simulator disarms after each run, on pause, cancellation, virtual SD
-job start, homing, focus adjustment, or a tool change. Restart and
+The simulator disarms after each run, on pause, cancellation, homing,
+focus adjustment, or a tool change. Restart and
 disconnect disable it. Opening a configured interlock while armed or
 active stops the simulator and latches a fault.
 A Klipper shutdown in laser mode or a command error during an active

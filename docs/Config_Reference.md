@@ -166,7 +166,11 @@ Add the following section to a configuration that already has
 ```
 [laser]
 #arm_timeout: 60
-#   Positive, finite number of seconds to start a simulation after arming.
+#   Positive, finite seconds to start a simulation after arming. Also
+#   limits inactivity between console preview commands or file moves.
+#s_max: 1000
+#   Positive, finite S value for full simulated power. Match the
+#   scale used by your G-code exporter.
 #interlock_pin:
 #   Optional digital input monitored in laser mode. Logical high means
 #   closed. Until a closed signal is reported, arming is blocked.
@@ -180,6 +184,26 @@ This host input only affects simulation. It cannot cut electrical power.
 Use the [simulation commands](G-Codes.md#laser)
 in the Mainsail console and inspect [laser status](Status_Reference.md#laser)
 through Moonraker. Removing the section and restarting removes the simulator.
+
+In laser mode with `[laser]`, **all virtual SD files are dry previews**.
+The interpreter never forwards file lines to the normal command dispatcher.
+It uses the configured printer velocity and acceleration limits to estimate
+XY motion. It does not check workpiece clearance, machine travel or homing.
+Printer mode keeps normal virtual SD execution and does not register the
+laser M codes. Remove any conflicting M3, M4 or M5 macros from the laser
+profile.
+
+For file previews, configure [virtual_sdcard](#virtual_sdcard) once,
+using your Moonraker G-code directory. Skip this example if an included
+file already defines that section.
+
+```
+[virtual_sdcard]
+path: ~/printer_data/gcodes
+```
+
+For Mainsail pause, resume and cancel controls enable
+[pause_resume](#pause_resume). The Ender example already includes it.
 
 #### Ender 3 S1 Pro with STM32F401
 

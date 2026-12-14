@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'klippy'))
 import configfile, gcode, webhooks
 from extras import gcode_macro, heaters, laser, machine_mode, pause_resume
+from extras import gcode_move, print_stats, virtual_sdcard
 
 
 class ModeFixture(unittest.TestCase):
@@ -55,17 +56,28 @@ class ModeFixture(unittest.TestCase):
         self.nozzle = manager.heaters['extruder'] = Mock()
         self.mode = self.objects['machine_mode'] = machine_mode.load_config(
             cfg.getsection('machine_mode'))
+        self.objects['gcode_macro'] = gcode_macro.load_config(cfg)
+        if cfg.has_section('virtual_sdcard'):
+            # Exercise the real SD worker, with synchronous local test I/O.
+            aio = self.objects['aio_executor'] = Mock()
+            executor = aio.allocate_executor.return_value
+            executor.submit.side_effect = lambda fn, *a, **kw: fn(*a, **kw)
+            executor.wrap_obj.side_effect = lambda f: f
+            self.objects['gcode_move'] = gcode_move.load_config(cfg)
+            self.objects['print_stats'] = print_stats.load_config(cfg)
+            self.objects['virtual_sdcard'] = virtual_sdcard.load_config(
+                cfg.getsection('virtual_sdcard'))
         if cfg.has_section('laser'):
             self.objects['laser'] = laser.load_config(cfg.getsection('laser'))
         if cfg.has_section('pause_resume'):
             self.objects['webhooks'] = Mock()
             self.objects['pause_resume'] = pause_resume.load_config(
                 cfg.getsection('pause_resume'))
-        self.objects['gcode_macro'] = gcode_macro.load_config(cfg)
         for section in cfg.get_prefix_sections('gcode_macro '):
             macro = gcode_macro.load_config_prefix(section)
             self.objects[section.get_name()] = macro
         self.config.check_unused_options(cfg)
+        send('klippy:connect')
         send('klippy:ready')
         self.run_cmd = self.gc.run_script_from_command
 

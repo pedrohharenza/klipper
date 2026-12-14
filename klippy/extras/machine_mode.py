@@ -85,17 +85,17 @@ class MachineMode:
             raise gcmd.error("Tool change pending for %s. Complete the swap"
                              " or run CANCEL_TOOL_CHANGE before swapping."
                              % self.pending_mode)
-    def check_idle(self, gcmd):
+    def check_idle(self, gcmd, allow_paused=False):
         lookup = self.printer.lookup_object
         now = self.printer.get_reactor().monotonic()
         sd = lookup('virtual_sdcard', None)
         stats = lookup('print_stats', None)
         pause = lookup('pause_resume', None)
         idle = lookup('idle_timeout', None)
-        if ((sd and sd.is_active())
-            or (stats and stats.get_status(now)['state']
-                in ('printing', 'paused'))
-            or (pause and pause.get_status(now)['is_paused'])
+        state = stats.get_status(now)['state'] if stats else None
+        if ((sd and sd.is_active()) or state == 'printing'
+            or (not allow_paused and (state == 'paused'
+                or (pause and pause.get_status(now)['is_paused'])))
             or (idle and idle.get_status(now)['state'] == 'Printing')):
             raise gcmd.error("Finish or cancel the current job first")
         print_time, estimated, empty = lookup('toolhead').check_busy(now)
