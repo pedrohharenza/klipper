@@ -30,8 +30,8 @@ class ConditionalTest(unittest.TestCase):
         return self.cfg.read_main_config()
 
     def select(self, mode):
-        self.cfg.save_option_and_restart(self.gcmd, 'machine_mode', 'mode', mode)
-        self.gc.request_restart.assert_called_once_with('restart')
+        self.cfg.save_startup_option(self.gcmd, 'machine_mode', 'mode', mode)
+        self.gc.request_restart.assert_not_called()
         self.gc.reset_mock()
         return self.read()
 
@@ -62,8 +62,6 @@ class ConditionalTest(unittest.TestCase):
         with self.assertRaises(gcode.CommandError):
             rail.get_homing_info()
         self.printer.load_object.assert_not_called()
-        # Two simulated saves may have identical timestamped backup names.
-        next(self.root.glob('printer-2*.cfg')).rename(self.root / 'first.cfg')
         restored = self.select('printer')
         self.assertTrue(restored.has_section('bed_mesh default'))
         self.assertEqual(restored.getsection('extruder').getfloat(

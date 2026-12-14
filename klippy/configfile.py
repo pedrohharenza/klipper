@@ -387,6 +387,9 @@ class ConfigAutoSave:
     def cmd_SAVE_CONFIG(self, gcmd):
         if not self.fileconfig.sections():
             return
+        self._write_config(gcmd)
+        self.printer.lookup_object('gcode').request_restart('restart')
+    def _write_config(self, gcmd, before_write=None):
         # Create string containing autosave data
         cfgrdr = ConfigFileReader()
         autosave_data = cfgrdr.build_config_string(self.fileconfig)
@@ -419,6 +422,8 @@ class ConfigAutoSave:
             logging.exception(msg)
             raise gcmd.error(msg)
         self._disallow_include_conflicts(regular_fileconfig)
+        if before_write is not None:
+            before_write()
         # Determine filenames
         datestr = time.strftime("-%Y%m%d_%H%M%S")
         backup_name = cfgname + datestr
@@ -426,22 +431,27 @@ class ConfigAutoSave:
         if cfgname.endswith(".cfg"):
             backup_name = cfgname[:-4] + datestr + ".cfg"
             temp_name = cfgname[:-4] + "_autosave.cfg"
+        # A change and cancellation may happen in the same second.
+        if os.path.exists(backup_name):
+            backup_name += ".%d" % int(time.time() * 1000000)
         # Create new config file with temporary name and swap with main config
         logging.info("SAVE_CONFIG to '%s' (backup in '%s')",
                      cfgname, backup_name)
         try:
-            f = open(temp_name, 'w')
-            f.write(data)
-            f.close()
+            with open(temp_name, 'w') as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
             os.rename(cfgname, backup_name)
-            os.rename(temp_name, cfgname)
+            try:
+                os.rename(temp_name, cfgname)
+            except OSError:
+                os.rename(backup_name, cfgname)
+                raise
         except:
             msg = "Unable to write config file during SAVE_CONFIG"
             logging.exception(msg)
             raise gcmd.error(msg)
-        # Request a restart
-        gcode = self.printer.lookup_object('gcode')
-        gcode.request_restart('restart')
 
 
 ######################################################################
@@ -595,7 +605,8 @@ class PrinterConfig:
         status.update(self.validate.get_status(eventtime))
         return status
     # Autosave functions
-    def save_option_and_restart(self, gcmd, section, option, value):
+    def save_startup_option(self, gcmd, section, option, value,
+                            before_write=None):
         if self.autosave.save_config_pending:
             raise gcmd.error("Resolve pending SAVE_CONFIG changes first")
         # Isolate this change so a failed save can't leave it pending for
@@ -603,7 +614,8 @@ class PrinterConfig:
         save = copy.copy(self.autosave)
         save.fileconfig = copy.deepcopy(save.fileconfig)
         save.set(section, option, value)
-        save.cmd_SAVE_CONFIG(gcmd)
+        save._write_config(gcmd, before_write)
+        self.autosave.fileconfig = save.fileconfig
     def set(self, section, option, value):
         self.autosave.set(section, option, value)
     def remove_section(self, section):
