@@ -23,6 +23,7 @@ unittest result and process exit code.
 | `test_laser_pwm.py` | PWM ownership, arming, duty, timeout, interruptions and preview isolation |
 | `test_laser_motion.py` | Planner timing, continuous joins and corners, M3 and M4 duty, watchdog refresh, travel, file execution and interruptions |
 | `test_laser_watchdog.py` | Heartbeat loss, reboot, deadlines, diagnostics and simulated MCU GPIO events |
+| `test_laser_regression.py` | Complete jobs, return to printer mode, file errors, lost heartbeat replies and long raster jobs |
 
 The native watchdog test compiles the actual GPIO handlers with a fake
 clock and output queue. It requires `cc` or a Visual Studio developer
@@ -46,6 +47,28 @@ checks the rejection reason. Keep the conflict fixture off the printer.
 The third case initializes the PWM driver, runs a dry preview and checks
 physical arming and disarming without requesting a pulse.
 The fourth does the same with the queued motion driver.
+
+## Profile a simulated engraving job
+
+The host suite runs a 32-row raster with 4,128 moves through the virtual
+SD reader, Python motion planner and queued PWM driver. A simulated clock
+and MCU handle heartbeat replies and capture output messages. The test
+checks that output timestamps increase, power drops to zero only at the
+end, and all moves finish. For this workload the test requires fewer
+than 256 pending moves and 1,024 queued PWM updates at sampled points.
+These are regression thresholds for the fixture.
+
+To print the counters, elapsed time and peak traced Python allocations,
+set `KLIPPER_LASER_ROWS` to an integer of at least 32. For example, run
+16,512 moves in a POSIX shell with
+
+```sh
+KLIPPER_LASER_ROWS=128 python -B -m unittest discover -s test -p 'test_laser_regression.py'
+```
+
+Compare runs on the same host. Tracing adds overhead and excludes native
+buffers. Timing and memory are informational. The simulation cannot
+measure Pi throughput, physical PWM timing or electrical shutdown.
 
 ## Pi Zero 2 W and Ender 3 S1 Pro checklist
 
