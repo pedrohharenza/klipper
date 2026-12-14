@@ -7,8 +7,10 @@ https://www.klipper3d.org/
 ## Fork development workflow
 
 This fork adds optional machine modes while preserving Klipper's printer
-behavior. Laser control is under development; the current mode selection
-only records and reports the configured mode and does not enable engraving.
+behavior. [Laser mode](docs/Config_Reference.md#machine_mode) restricts
+heating, extrusion, and Z homing. Z movement is disabled by default.
+Cartesian and CoreXY machines can opt into bounded manual focus
+adjustments. Laser output control is still under development.
 
 | Branch | Purpose |
 | --- | --- |

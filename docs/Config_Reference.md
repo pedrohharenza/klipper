@@ -83,16 +83,42 @@ printer behavior is unchanged and no `machine_mode` status object is
 created. Changing the mode requires editing the configuration and issuing
 `RESTART`.
 
-This currently records and reports the selected mode only. Selecting
-`laser` does not enable laser control or restrict heater, extrusion, or
-motion commands. It does not make the machine ready for engraving.
+In `laser` mode, Klipper rejects nonzero targets for all heaters,
+including generic heaters, and disables PID calibration. Temperature
+queries and heater shutdown remain available. Moves with an E parameter
+are rejected, including retractions and combined XY/E moves.
+
+In this mode, `G28` homes X and Y only. Explicit Z requests (including
+`G28 X Z`) fail before homing begins. Kinematics that require homing Z
+together with another axis cannot home that axis in laser mode.
+`SET_KINEMATIC_POSITION` cannot mark Z as homed.
+
+Laser mode bypasses both `[safe_z_home]` and `[homing_override]` for
+`G28`. Check that the standard XY homing path is clear without a Z lift
+or a custom homing sequence. Ordinary moves cannot change Z in either
+laser Z mode. Selecting laser mode does not enable laser output.
 
 ```
 [machine_mode]
 #mode: printer
 #   The startup machine mode. Choices are printer and laser.
 #   The default is printer.
+#laser_z_mode: disabled
+#   In laser mode, disabled prevents Z movement. Set relative to allow
+#   manual LASER_FOCUS adjustments on cartesian and corexy machines.
+#laser_z_speed: 1.0
+#   Focus speed in mm/s, also limited by the printer's Z speed.
+#laser_z_max_travel: 5.0
+#   Maximum distance in mm for one jog and maximum displacement in
+#   either direction from the startup position.
 ```
+
+With `laser_z_mode: relative`, use [LASER_FOCUS](G-Codes.md#laser_focus)
+to adjust focus without homing Z. The offset starts at zero each time
+Klipper starts. Check physical clearance before jogging. Klipper cannot
+determine the distance to the mechanical limits without a Z reference.
+The offset tracks commanded moves and cannot account for lost steps or
+movement while the motors are off.
 
 ## Common kinematic settings
 

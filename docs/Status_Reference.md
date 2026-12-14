@@ -346,9 +346,12 @@ The following information is available for `[load_cell_probe]`:
 
 The following information is available in the
 [machine_mode](Config_Reference.md#machine_mode) object, when configured:
-- `mode`: The startup mode, either `printer` or `laser`. This value only
-  reports the configured selection; it does not indicate that laser
-  control or mode-specific command restrictions are implemented.
+- `mode`: The startup mode, either `printer` or `laser`. This reports
+  the active command restrictions, independent of laser output state.
+- `laser_z_mode`: The configured laser Z policy, `disabled` or `relative`.
+  It only applies in laser mode.
+- `laser_z_offset`: Signed sum of commanded focus adjustments in mm
+  since startup. The physical Z position remains unknown.
 
 For example, a macro can read `printer.machine_mode.mode`. Changing the
 mode requires a configuration edit and `RESTART`.

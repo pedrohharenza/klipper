@@ -3,6 +3,7 @@
 # Copyright (C) 2018  Kevin O'Connor <kevin@koconnor.net>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
+from . import machine_mode
 
 class HomingOverride:
     def __init__(self, config):
@@ -18,8 +19,8 @@ class HomingOverride:
         self.prev_G28 = self.gcode.register_command("G28", None)
         self.gcode.register_command("G28", self.cmd_G28)
     def cmd_G28(self, gcmd):
-        if self.in_script:
-            # Was called recursively - invoke the real G28 command
+        # Overrides can set a Z position or start a Z home before G28.
+        if self.in_script or not machine_mode.allows(self.printer, 'Z homing'):
             self.prev_G28(gcmd)
             return
 

@@ -5,6 +5,7 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import math, logging
 import chelper
+from . import machine_mode
 
 BUZZ_DISTANCE = 1.
 BUZZ_VELOCITY = BUZZ_DISTANCE / .250
@@ -63,6 +64,10 @@ class ForceMove:
         return self.steppers[name]
     def _force_enable(self, stepper):
         stepper_name = stepper.get_name()
+        if stepper_name.startswith('extruder'):
+            machine_mode.require(self.printer, 'Extrusion')
+        if stepper_name.startswith('stepper_z'):
+            machine_mode.require(self.printer, 'Z movement')
         stepper_enable = self.printer.lookup_object('stepper_enable')
         did_enable = stepper_enable.set_motors_enable([stepper_name], True)
         return did_enable
@@ -124,6 +129,8 @@ class ForceMove:
         z = gcmd.get_float('Z', curpos[2])
         set_homed = gcmd.get('SET_HOMED', 'xyz').lower()
         set_homed_axes = "".join([a for a in "xyz" if a in set_homed])
+        if 'z' in set_homed_axes:
+            machine_mode.require(self.printer, 'Z homing')
         if gcmd.get('CLEAR_HOMED', None) is None:
             # "CLEAR" is an alias for "CLEAR_HOMED"; should deprecate
             clear_homed = gcmd.get('CLEAR', '').lower()

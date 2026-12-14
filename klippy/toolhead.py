@@ -5,6 +5,7 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import math, logging, importlib
 import mcu, chelper, kinematics.extruder
+from extras import machine_mode
 
 # Common suffixes: _d is distance (in mm), _v is velocity (in
 #   mm/second), _v2 is velocity squared (mm^2/s^2), _t is time (in
@@ -392,11 +393,17 @@ class ToolHead:
         last_move = self.lookahead.get_last()
         if last_move is not None:
             last_move.limit_next_junction_speed(speed)
-    def move(self, newpos, speed):
+    def move(self, newpos, speed, focus=False):
         move = Move(self, self.commanded_pos, newpos, speed)
         if not move.move_d:
             return
-        if move.is_kinematic_move:
+        if focus:
+            # Only LASER_FOCUS on independent Z kinematics may jog an
+            # unhomed axis. Keep normal planner and Z velocity limits.
+            self.printer.lookup_object('machine_mode').check_focus_move(move)
+        elif move.is_kinematic_move:
+            if move.axes_d[2]:
+                machine_mode.require(self.printer, 'Z movement')
             self.kin.check_move(move)
         for e_index, ea in enumerate(self.extra_axes):
             if move.axes_d[e_index + 3]:
@@ -478,6 +485,8 @@ class ToolHead:
         # Create and verify move is valid
         newpos = newpos[:3] + self.commanded_pos[3:]
         move = Move(self, self.commanded_pos, newpos, speed)
+        if move.axes_d[2]:
+            machine_mode.require(self.printer, 'Z movement')
         if move.move_d:
             self.kin.check_move(move)
         # Make sure stepper movement doesn't start before nominal start time
