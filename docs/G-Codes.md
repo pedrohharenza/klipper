@@ -863,6 +863,36 @@ together with any of SHAPER_TYPE_X, SHAPER_TYPE_Y, and SHAPER_TYPE_Z
 parameters. See [config reference](Config_Reference.md#input_shaper)
 for more details on each of these parameters.
 
+### [laser]
+
+These commands require the [laser simulator](Config_Reference.md#laser).
+They affect software state only. No command in this section controls
+an electrical output.
+
+#### LASER_SIMULATE
+
+`LASER_SIMULATE POWER=<fraction> [DURATION=<seconds>]` starts a timed
+simulation in idle laser mode. Power must be greater than zero and at
+most 1. Duration defaults to 1 second and must be greater than zero
+and at most 10 seconds. For example, `LASER_SIMULATE POWER=0.25 DURATION=3`
+reports 25 percent simulated power for three seconds.
+
+The simulation stops on timeout, pause, cancellation, virtual SD job
+start, homing, or a focus adjustment. Restart and disconnect disable it.
+A Klipper shutdown in laser mode or a command error during an active
+simulation puts the simulator in `fault` with zero power. Resolve the
+error and restart Klipper to clear the fault.
+
+#### LASER_OFF
+
+`LASER_OFF` ends the current simulation immediately. It does not clear a
+fault or affect any physical output.
+
+#### GET_LASER_STATUS
+
+`GET_LASER_STATUS` reports the simulator state, simulated power, and any
+fault in the console.
+
 ### [led]
 
 The following command is available when any of the

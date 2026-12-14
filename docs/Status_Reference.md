@@ -302,6 +302,17 @@ is always available):
    to wait for the gcode to be triggered.
    (as set by [SET_IDLE_TIMEOUT](G-Codes.md#set_idle_timeout))
 
+## laser
+
+The optional [laser simulator](Config_Reference.md#laser) exposes these
+fields in the `laser` object, accessible in macros as `printer.laser`.
+
+- `state` is `disabled`, `idle`, `active`, or `fault`.
+- `simulated_power` is the requested fraction from 0 to 1. It is zero
+  outside the active state and does not measure physical output.
+- `simulation` is always true in this implementation.
+- `fault` is the latched fault description or `None`.
+
 ## led
 
 The following information is available for each `[led led_name]`,

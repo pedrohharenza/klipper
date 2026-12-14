@@ -9,10 +9,10 @@ from unittest.mock import Mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'klippy'))
 import configfile, gcode, webhooks
-from extras import gcode_macro, heaters, machine_mode
+from extras import gcode_macro, heaters, laser, machine_mode, pause_resume
 
 
-class SwitchTest(unittest.TestCase):
+class ModeFixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -51,13 +51,21 @@ class SwitchTest(unittest.TestCase):
         self.nozzle = manager.heaters['extruder'] = Mock()
         self.mode = self.objects['machine_mode'] = machine_mode.load_config(
             cfg.getsection('machine_mode'))
+        if cfg.has_section('laser'):
+            self.objects['laser'] = laser.load_config(cfg.getsection('laser'))
+        if cfg.has_section('pause_resume'):
+            self.objects['webhooks'] = Mock()
+            self.objects['pause_resume'] = pause_resume.load_config(
+                cfg.getsection('pause_resume'))
         self.objects['gcode_macro'] = gcode_macro.load_config(cfg)
         for section in cfg.get_prefix_sections('gcode_macro '):
             self.objects[section.get_name()] = gcode_macro.load_config_prefix(section)
         self.config.check_unused_options(cfg)
-        self.gc._handle_ready()
+        send('klippy:ready')
         self.run_cmd = self.gc.run_script_from_command
 
+
+class SwitchTest(ModeFixture):
     def check_buttons(self, focus):
         self.objects['webhooks'] = Mock()
         request = Mock()
@@ -79,6 +87,7 @@ class SwitchTest(unittest.TestCase):
         self.check_buttons(False)
 
     def test_buttons_round_trip(self):
+        self.assertNotIn('LASER_SIMULATE', self.gc.ready_gcode_handlers)
         self.check_buttons(False)
         self.run_cmd('LASER_MODE')
         self.assertEqual(self.mode.mode, 'printer')
@@ -155,6 +164,97 @@ class SwitchTest(unittest.TestCase):
         self.assertFalse(self.config.get_status(0.)['save_config_pending'])
         self.assertEqual(self.path.read_text(), original)
         self.printer.request_exit.assert_not_called()
+
+
+class LaserTest(ModeFixture):
+    def setUp(self):
+        super().setUp()
+        data = self.path.read_text().replace('mode: printer', 'mode: laser')
+        self.path.write_text(data + '\n[laser]\n[pause_resume]\n')
+        self.boot()
+        self.reactor = self.printer.get_reactor()
+        self.reactor.monotonic.return_value = 100.
+        self.reactor.NEVER = 1.e16
+        self.th.get_position.return_value = [0.] * 4
+
+    def check_state(self, state, power=0.):
+        status = self.objects['laser'].get_status(100.)
+        self.assertTrue(status['simulation'])
+        self.assertEqual(status['state'], state)
+        self.assertEqual(status['simulated_power'], power)
+        self.assertEqual(bool(status['fault']), state == 'fault')
+
+    def test_timed_simulation(self):
+        self.check_state('idle')
+        self.run_cmd('LASER_SIMULATE POWER=0.25 DURATION=2')
+        self.check_state('active', .25)
+        timer = self.reactor.register_timer.return_value
+        self.reactor.update_timer.assert_called_with(timer, 102.)
+        self.gc.respond_info = Mock()
+        self.run_cmd('GET_LASER_STATUS')
+        self.assertIn('simulation=true', self.gc.respond_info.call_args[0][0])
+        expire = self.reactor.register_timer.call_args[0][0]
+        self.assertEqual(expire(102.), self.reactor.NEVER)
+        self.check_state('idle')
+        self.th.move.assert_not_called()
+
+    def test_reject_invalid_or_busy(self):
+        for params in ('POWER=0', 'POWER=-1', 'POWER=1.1', 'POWER=nan',
+                       'POWER=1 DURATION=inf', 'POWER=1 DURATION=11',
+                       'POWER=1 DURATION=0', 'DURATION=1'):
+            with self.assertRaises(gcode.CommandError):
+                self.run_cmd('LASER_SIMULATE ' + params)
+            self.check_state('idle')
+        self.th.check_busy.return_value = (2., 1., True)
+        with self.assertRaisesRegex(gcode.CommandError, 'movement'):
+            self.run_cmd('LASER_SIMULATE POWER=1')
+        self.check_state('idle')
+
+    def test_interruptions(self):
+        for cmd in ('LASER_OFF', 'CANCEL_PRINT', 'FOCUS_UP'):
+            self.run_cmd('LASER_SIMULATE POWER=1')
+            self.run_cmd(cmd)
+            self.check_state('idle')
+        for event in ('homing:homing_move_begin', 'virtual_sdcard:start',
+                      'toolhead:sync_print_time', 'idle_timeout:idle'):
+            self.run_cmd('LASER_SIMULATE POWER=1')
+            self.printer.send_event(event)
+            self.check_state('idle')
+        self.run_cmd('LASER_SIMULATE POWER=1')
+        self.objects['pause_resume'].send_pause_command()
+        self.check_state('idle')
+
+    def test_command_fault(self):
+        self.run_cmd('LASER_SIMULATE POWER=1')
+        with self.assertRaises(gcode.CommandError):
+            self.run_cmd('SET_MACHINE_MODE MODE=invalid')
+        self.run_cmd('LASER_OFF')
+        self.check_state('fault')
+        with self.assertRaisesRegex(gcode.CommandError, 'fault'):
+            self.run_cmd('LASER_SIMULATE POWER=1')
+        self.boot()
+        self.check_state('idle')
+
+    def test_shutdown(self):
+        self.run_cmd('LASER_SIMULATE POWER=1')
+        self.printer.send_event('klippy:shutdown')
+        self.printer.send_event('klippy:disconnect')
+        self.check_state('fault')
+
+    def test_printer_mode(self):
+        self.run_cmd('LASER_SIMULATE POWER=1')
+        self.run_cmd('PRINTER_MODE')
+        self.check_state('disabled')
+        self.boot()
+        with self.assertRaisesRegex(gcode.CommandError, 'disabled'):
+            self.run_cmd('LASER_SIMULATE POWER=1')
+        self.check_state('disabled')
+
+    def test_reject_physical_pin(self):
+        self.path.write_text(self.path.read_text().replace(
+            '[laser]', '[laser]\npin: PC0'))
+        with self.assertRaisesRegex(configfile.error, 'pin'):
+            self.boot()
 
 
 if __name__ == '__main__':

@@ -145,6 +145,35 @@ the sample file on the printer if you installed an earlier version.
 `FOCUS_UP` and `FOCUS_DOWN`
 request +1 and -1 mm respectively. The `_FINE` variants request ±0.1 mm.
 
+### [laser]
+
+Optional host-side output simulation for [machine_mode](#machine_mode).
+The simulator registers no MCU pins. It cannot engrave, measure optical
+power, or switch off hardware driven by another part of the configuration.
+Klipper rejects a `pin` setting in this section.
+
+Add the following section to a configuration that already has
+`[machine_mode]` and restart Klipper.
+
+```
+[laser]
+```
+
+The simulator stays disabled in printer mode. In laser mode it starts
+idle with zero simulated power. Use the [simulation commands](G-Codes.md#laser)
+in the Mainsail console and inspect [laser status](Status_Reference.md#laser)
+through Moonraker. Removing the section and restarting removes the simulator.
+
+#### Ender 3 S1 Pro with STM32F401
+
+Keep the Creality 5W module disconnected from the expansion port during
+these tests. The [Creality F401 firmware](https://github.com/CrealityOfficial/Ender-3S1/blob/main/Marlin/src/pins/stm32f4/pins_CREALITY_S1_F401RC.h#L1017-L1023)
+uses `PC0` for laser PWM, while the
+[Klipper S1/S1 Pro example](../config/printer-creality-ender3-s1-2021.cfg)
+assigns `PC0` to the hotend fan. That fan can still operate independently
+of the simulator. The expansion port wiring, signal polarity, and electrical
+requirements for the specific board revision remain unverified.
+
 ## Common kinematic settings
 
 ### [printer]

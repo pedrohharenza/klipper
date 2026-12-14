@@ -53,7 +53,7 @@ class MachineMode:
                           " laser_z_speed=%g laser_z_max_travel=%g"
                           % (self.mode, self.z_mode, self.z_offset,
                              self.z_speed, self.z_limit))
-    def _check_idle(self, gcmd):
+    def check_idle(self, gcmd):
         lookup = self.printer.lookup_object
         now = self.printer.get_reactor().monotonic()
         sd = lookup('virtual_sdcard', None)
@@ -64,10 +64,10 @@ class MachineMode:
             or (stats and stats.get_status(now)['state'] in ('printing', 'paused'))
             or (pause and pause.get_status(now)['is_paused'])
             or (idle and idle.get_status(now)['state'] == 'Printing')):
-            raise gcmd.error("Finish or cancel the job before switching modes")
+            raise gcmd.error("Finish or cancel the current job first")
         print_time, estimated, empty = lookup('toolhead').check_busy(now)
         if not empty or print_time > estimated:
-            raise gcmd.error("Wait for movement to finish before switching modes")
+            raise gcmd.error("Wait for movement to finish first")
     cmd_SET_MACHINE_MODE_help = "Save machine mode and restart Klipper"
     def cmd_SET_MACHINE_MODE(self, gcmd):
         mode = gcmd.get('MODE').lower()
@@ -78,7 +78,7 @@ class MachineMode:
             return
         if mode == 'laser' and self.z_mode == 'relative':
             self._check_kinematics(gcmd.error)
-        self._check_idle(gcmd)
+        self.check_idle(gcmd)
         config = self.printer.lookup_object('configfile')
         # SAVE_CONFIG requests a normal restart, which shuts down heaters
         # via gcode:request_restart and clears the toolhead's homing state.
@@ -109,6 +109,7 @@ class MachineMode:
             raise gcmd.error("Wait for movement to finish before adjusting focus")
         pos = toolhead.get_position()
         pos[2] += distance
+        self.printer.send_event('machine_mode:focus')
         toolhead.move(pos, self.z_speed, focus=True)
         self.z_offset += distance
         self.printer.send_event("toolhead:manual_move")
