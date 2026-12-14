@@ -12,6 +12,10 @@ heating, extrusion, and Z homing. Z movement is disabled by default.
 Cartesian and CoreXY machines can opt into bounded manual focus
 adjustments. Laser output control is still under development.
 
+To switch modes from Mainsail, follow the
+[setup instructions](docs/Config_Reference.md#machine_mode) and install
+the optional [dashboard macros](config/sample-machine-mode.cfg).
+
 | Branch | Purpose |
 | --- | --- |
 | `master` | Tracks original Klipper's `upstream/master`, without fork-specific changes. |

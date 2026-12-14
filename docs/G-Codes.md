@@ -975,6 +975,24 @@ QUERY_ENDSTOPS and QUERY_PROBE for load cell probes.
 
 ### [machine_mode]
 
+#### GET_MACHINE_MODE
+
+`GET_MACHINE_MODE` reports the active [machine mode](Config_Reference.md#machine_mode),
+laser Z policy, signed focus offset, speed and travel limit.
+
+#### SET_MACHINE_MODE
+
+`SET_MACHINE_MODE MODE=printer` or `SET_MACHINE_MODE MODE=laser` saves
+the mode using Klipper's `SAVE_CONFIG` mechanism and restarts Klipper.
+The restart turns off heaters and clears homing and focus state. After
+reconnecting, confirm the mode with `GET_MACHINE_MODE` and home again.
+Selecting the current mode only reports its settings.
+
+Switch only between jobs. Klipper rejects changes during detected active
+or paused jobs, pending motion, or pending calibration saves. Resolve
+pending changes separately before switching. A host streaming commands
+without reporting job state may appear idle between moves.
+
 #### LASER_FOCUS
 
 `LASER_FOCUS Z=<distance>` moves Z by a signed distance in millimeters.

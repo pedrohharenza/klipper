@@ -31,16 +31,60 @@ class MachineMode:
                for v in (self.z_speed, self.z_limit)):
             raise config.error("Laser Z speed and travel must be finite")
         self.z_offset = 0.
-        if self.mode == 'laser' and self.z_mode == 'relative':
-            kin = config.getsection('printer').get('kinematics')
-            if kin not in ('cartesian', 'corexy'):
-                raise config.error("Relative laser focus requires cartesian"
-                                   " or corexy kinematics")
-            gcode = self.printer.lookup_object('gcode')
+        self.kin = config.getsection('printer').get('kinematics')
+        gcode = self.printer.lookup_object('gcode')
+        gcode.register_command('GET_MACHINE_MODE', self.cmd_GET_MACHINE_MODE,
+                               desc=self.cmd_GET_MACHINE_MODE_help)
+        gcode.register_command('SET_MACHINE_MODE', self.cmd_SET_MACHINE_MODE,
+                               desc=self.cmd_SET_MACHINE_MODE_help)
+        if self.focus_enabled():
+            self._check_kinematics(config.error)
             gcode.register_command('LASER_FOCUS', self.cmd_LASER_FOCUS,
                                    desc=self.cmd_LASER_FOCUS_help)
+    def focus_enabled(self):
+        return self.mode == 'laser' and self.z_mode == 'relative'
+    def _check_kinematics(self, error):
+        if self.kin not in ('cartesian', 'corexy'):
+            raise error("Relative laser focus requires cartesian"
+                        " or corexy kinematics")
+    cmd_GET_MACHINE_MODE_help = "Report active machine mode and focus settings"
+    def cmd_GET_MACHINE_MODE(self, gcmd):
+        gcmd.respond_info("mode=%s laser_z_mode=%s laser_z_offset=%.3f"
+                          " laser_z_speed=%g laser_z_max_travel=%g"
+                          % (self.mode, self.z_mode, self.z_offset,
+                             self.z_speed, self.z_limit))
+    def _check_idle(self, gcmd):
+        lookup = self.printer.lookup_object
+        now = self.printer.get_reactor().monotonic()
+        sd = lookup('virtual_sdcard', None)
+        stats = lookup('print_stats', None)
+        pause = lookup('pause_resume', None)
+        idle = lookup('idle_timeout', None)
+        if ((sd and sd.is_active())
+            or (stats and stats.get_status(now)['state'] in ('printing', 'paused'))
+            or (pause and pause.get_status(now)['is_paused'])
+            or (idle and idle.get_status(now)['state'] == 'Printing')):
+            raise gcmd.error("Finish or cancel the job before switching modes")
+        print_time, estimated, empty = lookup('toolhead').check_busy(now)
+        if not empty or print_time > estimated:
+            raise gcmd.error("Wait for movement to finish before switching modes")
+    cmd_SET_MACHINE_MODE_help = "Save machine mode and restart Klipper"
+    def cmd_SET_MACHINE_MODE(self, gcmd):
+        mode = gcmd.get('MODE').lower()
+        if mode not in RESTRICTIONS:
+            raise gcmd.error("MODE must be printer or laser")
+        if mode == self.mode:
+            self.cmd_GET_MACHINE_MODE(gcmd)
+            return
+        if mode == 'laser' and self.z_mode == 'relative':
+            self._check_kinematics(gcmd.error)
+        self._check_idle(gcmd)
+        config = self.printer.lookup_object('configfile')
+        # SAVE_CONFIG requests a normal restart, which shuts down heaters
+        # via gcode:request_restart and clears the toolhead's homing state.
+        config.save_option_and_restart(gcmd, 'machine_mode', 'mode', mode)
     def check_focus_move(self, move):
-        if self.mode != 'laser' or self.z_mode != 'relative':
+        if not self.focus_enabled():
             raise move.move_error("Relative laser focus is disabled")
         if not move.axes_d[2] or any(move.axes_d[:2] + move.axes_d[3:]):
             raise move.move_error("Expected a Z-only focus adjustment")

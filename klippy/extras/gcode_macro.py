@@ -134,20 +134,6 @@ class GCodeMacro:
         self.gcode = printer.lookup_object('gcode')
         self.rename_existing = config.get("rename_existing", None)
         self.cmd_desc = config.get("description", "G-Code macro")
-        if self.rename_existing is not None:
-            if (self.gcode.is_traditional_gcode(self.alias)
-                != self.gcode.is_traditional_gcode(self.rename_existing)):
-                raise config.error(
-                    "G-Code macro rename of different types ('%s' vs '%s')"
-                    % (self.alias, self.rename_existing))
-            printer.register_event_handler("klippy:connect",
-                                           self.handle_connect)
-        else:
-            self.gcode.register_command(self.alias, self.cmd,
-                                        desc=self.cmd_desc)
-        self.gcode.register_mux_command("SET_GCODE_VARIABLE", "MACRO",
-                                        name, self.cmd_SET_GCODE_VARIABLE,
-                                        desc=self.cmd_SET_GCODE_VARIABLE_help)
         self.in_script = False
         self.variables = {}
         prefix = 'variable_'
@@ -160,6 +146,22 @@ class GCodeMacro:
                 raise config.error(
                     "Option '%s' in section '%s' is not a valid literal: %s" % (
                         option, config.get_name(), e))
+    def register(self, config):
+        name = config.get_name().split()[1]
+        if self.rename_existing is not None:
+            if (self.gcode.is_traditional_gcode(self.alias)
+                != self.gcode.is_traditional_gcode(self.rename_existing)):
+                raise config.error(
+                    "G-Code macro rename of different types ('%s' vs '%s')"
+                    % (self.alias, self.rename_existing))
+            self.printer.register_event_handler("klippy:connect",
+                                                self.handle_connect)
+        else:
+            self.gcode.register_command(self.alias, self.cmd,
+                                        desc=self.cmd_desc)
+        self.gcode.register_mux_command("SET_GCODE_VARIABLE", "MACRO",
+                                        name, self.cmd_SET_GCODE_VARIABLE,
+                                        desc=self.cmd_SET_GCODE_VARIABLE_help)
     def handle_connect(self):
         prev_cmd = self.gcode.register_command(self.alias, None)
         if prev_cmd is None:
@@ -200,4 +202,14 @@ class GCodeMacro:
             self.in_script = False
 
 def load_config_prefix(config):
-    return GCodeMacro(config)
+    macro = GCodeMacro(config)
+    if config.getboolean('requires_laser_focus', None):
+        printer = config.get_printer()
+        if not config.has_section('machine_mode'):
+            raise config.error("requires_laser_focus needs [machine_mode]")
+        mode = printer.load_object(config, 'machine_mode')
+        if not mode.focus_enabled():
+            # Exclude inactive macros from both commands and objects/list.
+            return None
+    macro.register(config)
+    return macro

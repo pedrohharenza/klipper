@@ -3,7 +3,7 @@
 # Copyright (C) 2016-2024  Kevin O'Connor <kevin@koconnor.net>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import sys, os, glob, re, time, logging, configparser, io
+import sys, os, glob, re, time, logging, configparser, io, copy
 
 error = configparser.Error
 
@@ -554,6 +554,15 @@ class PrinterConfig:
         status.update(self.validate.get_status(eventtime))
         return status
     # Autosave functions
+    def save_option_and_restart(self, gcmd, section, option, value):
+        if self.autosave.save_config_pending:
+            raise gcmd.error("Resolve pending SAVE_CONFIG changes first")
+        # Isolate this change so a failed save can't leave it pending for
+        # a later, unrelated SAVE_CONFIG.
+        save = copy.copy(self.autosave)
+        save.fileconfig = copy.deepcopy(save.fileconfig)
+        save.set(section, option, value)
+        save.cmd_SAVE_CONFIG(gcmd)
     def set(self, section, option, value):
         self.autosave.set(section, option, value)
     def remove_section(self, section):
