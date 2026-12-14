@@ -331,7 +331,9 @@ fields in the `laser` object, accessible in macros as `printer.laser`.
 - `motion_sync_enabled` indicates that the queued PWM driver is configured.
 - `motion_armed` is true when real XY motion and synchronized PWM are
   authorized. During this session `moving` and `pwm_duty` follow the
-  scheduled segment on the MCU clock. Preview fields remain estimates.
+  scheduled segment on the MCU clock. For M4, `requested_power` is the
+  unscaled S fraction and `pwm_duty` follows the queued speed-dependent
+  updates. Preview fields remain estimates.
 - `pwm_enabled` indicates that the shared output is configured for testing.
 - `pwm_duty` is the last requested duty fraction from 0 to 1. The controller
   cannot measure the electrical output. Preview fields such as `power_mode`

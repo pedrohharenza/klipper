@@ -168,8 +168,8 @@ Add the following section to a configuration that already has
 #   Permit electrical output in laser mode. Requires the physical
 #   shared_fan_pin in [machine_mode]. No output is allocated by default.
 #enable_motion_sync: False
-#   Requires enable_pwm. Select the motion queue in place of stationary
-#   PWM testing. Only Cartesian and CoreXY are supported. Keep input
+#   Requires enable_pwm. Select synchronized M3 and M4 in place of
+#   stationary PWM testing. Only Cartesian and CoreXY are supported. Keep input
 #   shaping and dual carriage out of the laser profile.
 #pwm_cycle_time: 0.001
 #   MCU software PWM period in seconds, from 0.001 to 0.025.

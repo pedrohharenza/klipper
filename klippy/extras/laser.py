@@ -8,6 +8,7 @@ PWM_WATCHDOG = .500
 
 class LaserPWM:
     def __init__(self, config, machine, cycle, queued):
+        self.cycle = cycle
         self.pin = machine.setup_laser_pwm(config, queued)
         self.pin.setup_cycle_time(cycle)
         self.pin.setup_start_value(0., 0.)
@@ -379,7 +380,7 @@ class Laser:
         if self.motion_armed:
             clock = self.motion.clock(eventtime)
             moving = self.motion.start <= clock < self.motion.end
-            duty = self.motion.duty if moving else 0.
+            duty = self.motion.duty_at(clock) if moving else 0.
         return {'state': self.state, 'simulated_power': power,
                 'source': self.source, 'file_state': self.file_state,
                 'power_mode': p.mode if self.source else 'off',

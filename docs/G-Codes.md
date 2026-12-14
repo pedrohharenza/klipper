@@ -907,6 +907,9 @@ duplicate parameters stop the file with a fault.
 
 #### M3, M4, M5 and S
 
+With ordinary `LASER_ARM` these commands control a preview. For
+physical output see [synchronized motion](#synchronized-laser-motion).
+
 - `M3 [S<value>]` selects constant simulated power.
 - `M4 [S<value>]` selects dynamic simulated power. For G1 the requested
   fraction is scaled by the ratio of simulated to programmed speed.
@@ -969,7 +972,17 @@ earlier moves have already run. Start files at byte zero.
   by `s_max` sets the duty for a moving G1. Each powered segment queues
   an on event at the planned start and zero at the planned end. Long moves
   refresh the MCU watchdog. G0, S0 and zero-distance moves stay off.
-  M4 is rejected. A file M5 clears power until another M3.
+  A file M5 clears power until another M3 or M4.
+- M4 scales the requested duty by planned XY speed divided by the
+  programmed feed rate. For example, at half the programmed speed,
+  a 60% request produces a 30% duty target. Klipper's motion limits
+  can reduce power even during cruise. M4 uses the same arming and
+  configuration as synchronized M3. Stationary PWM tests reject M4.
+- During acceleration and deceleration, the controller averages speed
+  over groups of PWM cycles and queues each update on the motion clock.
+  It scales the last partial pulse to the remaining travel. Short moves
+  may have only one pulse. PWM resolution and timing affect the result.
+  The controller has no feedback on actual speed or optical power.
 - Each move starts and ends at rest. Files wait between segments. Allow
   a console move to finish before the next command. Split segments longer
   than 60 seconds. Powered moves must span at least one step. Timing follows
