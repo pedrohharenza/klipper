@@ -19,6 +19,7 @@ class PinResolver:
     def __init__(self, validate_aliases=True):
         self.validate_aliases = validate_aliases
         self.reserved = {}
+        self.single_use = set()
         self.aliases = {}
         self.active_pins = {}
     def reserve_pin(self, pin, reserve_name):
@@ -26,6 +27,10 @@ class PinResolver:
             raise error("Pin %s reserved for %s - can't reserve for %s" % (
                 pin, self.reserved[pin], reserve_name))
         self.reserved[pin] = reserve_name
+    def allow_one_assignment(self, pin, reserve_name):
+        if self.reserved.get(pin) != reserve_name:
+            raise error("Pin %s has no matching reservation" % (pin,))
+        self.single_use.add(pin)
     def alias_pin(self, alias, pin):
         if alias in self.aliases and self.aliases[alias] != pin:
             raise error("Alias %s mapped to %s - can't alias to %s" % (
@@ -42,11 +47,15 @@ class PinResolver:
         def pin_fixup(m):
             name = m.group('name')
             pin_id = self.aliases.get(name, name)
+            if name in self.single_use and name != pin_id:
+                raise error("Reserved pin %s cannot be remapped" % (name,))
             if (name != self.active_pins.setdefault(pin_id, name)
                 and self.validate_aliases):
                 raise error("pin %s is an alias for %s" % (
                     name, self.active_pins[pin_id]))
-            if pin_id in self.reserved:
+            if name in self.single_use:
+                self.single_use.remove(name)
+            elif pin_id in self.reserved:
                 raise error("pin %s is reserved for %s" % (
                     name, self.reserved[pin_id]))
             return m.group('prefix') + str(pin_id)

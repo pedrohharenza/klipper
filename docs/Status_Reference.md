@@ -308,7 +308,7 @@ The optional [laser simulator](Config_Reference.md#laser) exposes these
 fields in the `laser` object, accessible in macros as `printer.laser`.
 
 - `state` is `disabled`, `idle`, `armed`, `active`, or `fault`.
-- `armed` is true while awaiting a simulation or running one.
+- `armed` is true while awaiting or running a simulation or PWM test.
 - `arm_timeout` is the configured arming window in seconds.
 - `interlock` is `unconfigured`, `unknown`, `open`, or `closed`.
 - `simulated_power` is the estimated output fraction from 0 to 1. It is zero
@@ -327,7 +327,11 @@ fields in the `laser` object, accessible in macros as `printer.laser`.
 - `last_move` is `None` before the first move, then a dictionary containing
   `command`, `position`, `duration`, mean `speed`, mean `power` and `mode`.
   Move history stays available until the next preview starts.
-- `simulation` is always true in this implementation.
+- `simulation` is false only while a physical PWM test is armed or active.
+- `pwm_enabled` indicates that the shared output is configured for testing.
+- `pwm_duty` is the last requested duty fraction from 0 to 1. The controller
+  cannot measure the electrical output. Preview fields such as `power_mode`
+  and `s_value` stay at their idle values during a PWM test.
 - `fault` is the latched fault description or `None`.
 
 ## led
