@@ -204,6 +204,7 @@ CONFIG ../../config/printer-voxelab-aquila-2021.cfg
 
 # Printers using the stm32f401
 DICTIONARY stm32f401.dict
+CONFIG ../../config/ender3-s1-pro-modes/printer.cfg
 CONFIG ../../config/generic-fysetc-cheetah-v2.0.cfg
 CONFIG ../../config/printer-artillery-genius-pro-2022.cfg
 CONFIG ../../config/printer-artillery-sidewinder-x2-2022.cfg

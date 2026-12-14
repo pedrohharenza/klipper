@@ -139,6 +139,21 @@ class ConfigWrapper:
 ######################################################################
 
 class ConfigFileReader:
+    def _select_mode(self):
+        # Read the selector independently of include order. SAVE_CONFIG
+        # comments out the original mode and writes it in the autosave block.
+        data, filename, saved = self._mode_source
+        main = self.build_fileconfig(data, filename)
+        if not main.has_section('machine_mode'):
+            raise error("[include_if] requires [machine_mode] in the main config")
+        autosave = self.build_fileconfig(saved, '*AUTOSAVE*')
+        mode = 'printer'
+        for cfg in (autosave, main):
+            if cfg.has_option('machine_mode', 'mode'):
+                mode = cfg.get('machine_mode', 'mode')
+        if mode not in ('printer', 'laser'):
+            raise error("Invalid machine mode '%s' for [include_if]" % mode)
+        return mode
     def read_config_file(self, filename):
         try:
             f = open(filename, 'r')
@@ -210,19 +225,37 @@ class ConfigFileReader:
             # Process include or buffer line
             mo = configparser.RawConfigParser.SECTCRE.match(line)
             header = mo and mo.group('header')
-            if header and header.startswith('include '):
+            conditional = header and header.split(None, 1)[:1] == ['include_if']
+            if header and (header.startswith('include ') or conditional):
                 self.append_fileconfig(fileconfig, '\n'.join(buf), filename)
                 del buf[:]
-                include_spec = header[8:].strip()
+                if conditional:
+                    fields = header.split(None, 2)
+                    if len(fields) != 3 or fields[1] not in ('printer', 'laser'):
+                        raise error("Expected [include_if printer|laser filename]"
+                                    " in '%s'" % filename)
+                    if self.conditional_mode is None:
+                        self.conditional_mode = self._select_mode()
+                    if fields[1] != self.conditional_mode:
+                        continue
+                    include_spec = fields[2]
+                else:
+                    include_spec = header[8:].strip()
                 self._resolve_include(filename, include_spec, fileconfig,
                                       visited)
             else:
                 buf.append(line)
         self.append_fileconfig(fileconfig, '\n'.join(buf), filename)
         visited.remove(path)
-    def build_fileconfig_with_includes(self, data, filename):
+    def build_fileconfig_with_includes(self, data, filename, saved=''):
+        self._mode_source = (data, filename, saved)
+        self.conditional_mode = None
         fileconfig = self._create_fileconfig()
         self._parse_config(data, filename, fileconfig, set())
+        if (self.conditional_mode is not None
+            and fileconfig.has_option('machine_mode', 'mode')
+            and fileconfig.get('machine_mode', 'mode') != self.conditional_mode):
+            raise error("An include overrides the selected machine mode")
         return fileconfig
 
 
@@ -298,10 +331,18 @@ class ConfigAutoSave:
         data = cfgrdr.read_config_file(filename)
         regular_data, autosave_data = self._find_autosave_data(data)
         regular_fileconfig = cfgrdr.build_fileconfig_with_includes(
-            regular_data, filename)
+            regular_data, filename, autosave_data)
         autosave_data = self._strip_duplicates(autosave_data,
                                                regular_fileconfig)
         self.fileconfig = cfgrdr.build_fileconfig(autosave_data, filename)
+        if cfgrdr.conditional_mode == 'laser':
+            # Keep printer-only calibrations on disk for the return trip.
+            # Do not instantiate disconnected devices from saved options.
+            active = cfgrdr.build_fileconfig(autosave_data, filename)
+            for section in active.sections():
+                if not regular_fileconfig.has_section(section):
+                    active.remove_section(section)
+            autosave_data = cfgrdr.build_config_string(active)
         cfgrdr.append_fileconfig(regular_fileconfig,
                                  autosave_data, '*AUTOSAVE*')
         return regular_fileconfig, self.fileconfig
@@ -372,9 +413,9 @@ class ConfigAutoSave:
                 " Can't complete SAVE_CONFIG")
         try:
             regular_fileconfig = cfgrdr.build_fileconfig_with_includes(
-                new_regular_data, cfgname)
+                new_regular_data, cfgname, new_autosave_data)
         except error as e:
-            msg = "Unable to parse existing config on SAVE_CONFIG"
+            msg = "Unable to parse existing config on SAVE_CONFIG: %s" % e
             logging.exception(msg)
             raise gcmd.error(msg)
         self._disallow_include_conflicts(regular_fileconfig)

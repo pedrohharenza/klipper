@@ -334,6 +334,17 @@ class GenericPrinterRail:
         self.endstops = []
         self.endstop_map = {}
         self.endstop_pin = config.get('endstop_pin')
+        if self.endstop_pin == 'none':
+            mode = self.printer.lookup_object('machine_mode', None)
+            if (self.name != 'stepper_z' or mode is None
+                or mode.mode != 'laser' or mode.kin not in ('cartesian', 'corexy')):
+                raise config.error("endstop_pin: none requires a Cartesian or"
+                                   " CoreXY laser-mode stepper_z")
+            self.endstop_pin = None
+            self.position_min = config.getfloat('position_min', 0.)
+            self.position_max = config.getfloat(
+                'position_max', above=self.position_min)
+            return
         # Primary endstop position
         self.query_endstops = self.printer.load_object(config, 'query_endstops')
         mcu_endstop = self.lookup_endstop(self.endstop_pin, self.name)
@@ -395,6 +406,8 @@ class GenericPrinterRail:
     def get_range(self):
         return self.position_min, self.position_max
     def get_homing_info(self):
+        if self.endstop_pin is None:
+            raise self.printer.command_error("Z homing requires an endstop")
         homing_info = collections.namedtuple('homing_info', [
             'speed', 'position_endstop', 'retract_speed', 'retract_dist',
             'positive_dir', 'second_homing_speed'])(
@@ -436,6 +449,11 @@ class GenericPrinterRail:
             self.get_commanded_position = stepper.get_commanded_position
             self.calc_position_from_coord = stepper.calc_position_from_coord
         self.steppers.append(stepper)
+        if self.endstop_pin is None:
+            if endstop_pin not in (None, 'none'):
+                raise self.printer.config_error(
+                    "Additional Z steppers cannot define endstops in this mode")
+            return
         if endstop_pin is not None:
             mcu_endstop = self.lookup_endstop(
                     endstop_pin, endstop_name or stepper.get_name(short=True))

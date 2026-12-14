@@ -281,13 +281,16 @@ endstop_pin:
 #   Endstop switch detection pin. If this endstop pin is on a
 #   different mcu than the stepper motor then it enables "multi-mcu
 #   homing". This parameter must be provided for the X, Y, and Z
-#   steppers on cartesian style printers.
+#   steppers on cartesian style printers. Only in laser mode on
+#   Cartesian and CoreXY machines, stepper_z may use "none" for a
+#   disconnected probe. This leaves Z unhomed with no endstop.
 #position_min: 0
 #   Minimum valid distance (in mm) the user may command the stepper to
 #   move to.  The default is 0mm.
 position_endstop:
 #   Location of the endstop (in mm). This parameter must be provided
-#   for the X, Y, and Z steppers on cartesian style printers.
+#   for the X, Y, and Z steppers on cartesian style printers. Omit it
+#   when endstop_pin is none.
 position_max:
 #   Maximum valid distance (in mm) the user may command the stepper to
 #   move to. This parameter must be provided for the X, Y, and Z
@@ -2196,6 +2199,46 @@ main printer config file. Wildcards may also be used (eg,
 ```
 [include my_other_config.cfg]
 ```
+
+### [include_if]
+
+Use `[include_if <mode> <filename>]` to load hardware settings for the
+selected [machine mode](#machine_mode). Define `[machine_mode]` in the
+main configuration. Keep the mode selector out of included files.
+
+```
+[machine_mode]
+mode: printer
+
+[include machine-common.cfg]
+[include_if printer printer-mode.cfg]
+[include_if laser laser-mode.cfg]
+```
+
+The main file's explicit mode takes precedence over the mode saved by
+`SET_MACHINE_MODE`. The default is `printer` when neither specifies a mode.
+Klipper resolves the selection before expanding conditional includes.
+Only `printer` and `laser` are accepted. Inactive paths are skipped without
+opening the files. Active paths follow normal include rules for relative
+paths, wildcard order, nesting, and option overrides.
+
+When switching modes, Klipper parses the destination includes before
+saving. A missing required file stops the switch. Module and pin validation
+still happen on restart. In conditional laser configurations, saved sections
+that have no matching active section (for example, an extruder calibration
+or a saved mesh profile) stay on disk for printer mode. Options saved for
+shared sections still apply. Keep hardware-specific sections entirely in
+their own profile, including any macros that require those devices.
+
+See the [Ender 3 S1 Pro example](../config/ender3-s1-pro-modes/printer.cfg).
+Copy all four files into the same directory and adapt the MCU path,
+limits, and calibration to your machine. Merge existing Mainsail settings
+without duplicating `[pause_resume]`. The printer profile expects the
+Sprite and CR Touch. The laser profile keeps XYZ steppers, homes only XY,
+and loads the [simulator](#laser) without configuring the shared fan pin.
+Keep the laser disconnected. Mode changes restart Klipper immediately.
+Power off before changing toolhead wiring and ensure the selected profile
+matches the attached hardware before starting a job.
 
 ### [duplicate_pin_override]
 

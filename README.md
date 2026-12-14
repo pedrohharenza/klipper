@@ -17,6 +17,9 @@ disconnected when testing the Ender 3 S1 Pro configuration.
 To switch modes from Mainsail, follow the
 [setup instructions](docs/Config_Reference.md#machine_mode) and install
 the optional [dashboard macros](config/sample-machine-mode.cfg).
+The [Ender 3 S1 Pro example](config/ender3-s1-pro-modes/printer.cfg)
+uses [conditional includes](docs/Config_Reference.md#include_if) to load
+the Sprite and CR Touch settings only in printer mode.
 
 | Branch | Purpose |
 | --- | --- |
