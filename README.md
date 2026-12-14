@@ -10,7 +10,9 @@ This fork adds optional machine modes while preserving Klipper's printer
 behavior. [Laser mode](docs/Config_Reference.md#machine_mode) restricts
 heating, extrusion, and Z homing. Z movement is disabled by default.
 Cartesian and CoreXY machines can opt into bounded manual focus
-adjustments. Laser output control is still under development.
+adjustments. The optional [laser simulator](docs/Config_Reference.md#laser)
+reports timed output states without controlling hardware. Keep the laser
+disconnected when testing the Ender 3 S1 Pro configuration.
 
 To switch modes from Mainsail, follow the
 [setup instructions](docs/Config_Reference.md#machine_mode) and install

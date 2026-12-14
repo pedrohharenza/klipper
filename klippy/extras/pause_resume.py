@@ -49,6 +49,7 @@ class PauseResume:
         # the difference between pause_command_sent and is_paused, the
         # module isn't officially paused until the PAUSE gcode executes.
         if not self.pause_command_sent:
+            self.printer.send_event('pause_resume:pause')
             if self.is_sd_active():
                 # Printing from virtual sd, run pause command
                 self.sd_paused = True
@@ -90,6 +91,7 @@ class PauseResume:
         self.is_paused = self.pause_command_sent = False
     cmd_CANCEL_PRINT_help = ("Cancel the current print")
     def cmd_CANCEL_PRINT(self, gcmd):
+        self.printer.send_event('pause_resume:cancel')
         if self.is_sd_active() or self.sd_paused:
             self.v_sd.do_cancel()
         else:
