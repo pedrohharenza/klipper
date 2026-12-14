@@ -311,6 +311,9 @@ fields in the `laser` object, accessible in macros as `printer.laser`.
 - `armed` is true while awaiting or running simulation, PWM or motion.
 - `arm_timeout` is the configured arming window in seconds.
 - `interlock` is `unconfigured`, `unknown`, `open`, or `closed`.
+- `host_watchdog` is `unconfigured` without physical PWM, `idle` when
+  disarmed, `waiting` for the MCU reply or `confirmed` after a matching
+  reply. It reports host communication state and cannot verify pin voltage.
 - `simulated_power` is the estimated output fraction from 0 to 1. It is zero
   outside the active state and does not measure physical output.
 - `source` is `console` or `file` during a preview or motion session, otherwise

@@ -24,6 +24,9 @@ moves. It requires separate configuration and explicit motion arming.
 Virtual SD files can opt into `continuous_motion` to let Klipper plan
 consecutive powered segments together. Console moves remain separate.
 Keep the laser disconnected until hardware validation is complete.
+Physical PWM now requires [MCU watchdog support](docs/Config_Reference.md#laser).
+Build and flash the updated controller firmware before electrical tests.
+Printer mode and dry previews with PWM disabled need no watchdog support.
 
 To prepare a toolhead change from Mainsail, follow the
 [setup instructions](docs/Config_Reference.md#machine_mode) and install

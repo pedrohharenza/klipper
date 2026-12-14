@@ -56,6 +56,7 @@ class MotionTest(ModeFixture):
     def shutdown(self, reason):
         self.printer.is_shutdown.return_value = True
         self.printer.send_event('klippy:shutdown')
+        self.printer.send_event('klippy:analyze_shutdown', reason, {})
 
     def advance(self, when):
         now = max(self.reactor.monotonic(), when)
@@ -438,6 +439,25 @@ class MotionTest(ModeFixture):
         self.assertLess(self.th.trapq_append.call_count, 80)
         self.assertFalse(self.laser.motion_armed)
         self.assertEqual(self.laser.motion.pending, 0)
+
+    def test_heartbeat_loss_with_buffered_moves(self):
+        self.laser.motion.continuous = True
+        guard = self.laser.watchdog
+        def lose_reply(when):
+            now = self.advance(when)
+            if now >= 100.4 and self.laser.motion_armed:
+                self.assertTrue(self.laser.motion.busy(now))
+                guard._tick(now)
+            return now
+        self.reactor.pause.side_effect = lose_reply
+        self.run_file('M3 S300\nG91\nF600\n' + 'G1 X1\n' * 80)
+        self.assertEqual(self.laser.fault, 'Laser heartbeat response timeout')
+        self.assertEqual(self.laser.file_state, 'error')
+        self.assertFalse(self.laser.motion_armed)
+        self.assertEqual(self.laser.motion.pending, 0)
+        self.assertEqual(self.laser.motion.updates, [])
+        self.assertEqual(guard.command.send.call_count, 1)
+        self.printer.invoke_shutdown.assert_called_once()
 
     def test_continuous_preview_and_console_still_isolated(self):
         self.laser.motion.continuous = True

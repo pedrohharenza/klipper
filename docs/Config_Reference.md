@@ -159,6 +159,13 @@ Optional simulation and electrical PWM tests for [machine_mode](#machine_mode).
 Keep the laser disconnected. Physical PWM requires explicit configuration
 and separate arming for stationary or synchronized motion tests.
 
+**Controller firmware requirement.** Before enabling PWM, rebuild and
+flash this fork's MCU firmware with **Support laser host watchdog**
+(`CONFIG_WANT_LASER_WATCHDOG=y`). This option defaults on for STM32F401.
+Keep your existing board, bootloader and communication settings. Laser
+mode with `enable_pwm: True` rejects firmware missing the heartbeat command.
+Printer mode and simulation with PWM disabled do not use the watchdog.
+
 Add the following section to a configuration that already has
 `[machine_mode]` and restart Klipper.
 
@@ -189,6 +196,15 @@ Add the following section to a configuration that already has
 #   Optional digital input monitored in laser mode. Logical high means
 #   closed. Until a closed signal is reported, arming is blocked.
 ```
+
+During physical arming Klipper sends a heartbeat about every 100 ms and
+requires a matching reply before renewal. A 400 ms host deadline detects
+a lost reply or a delayed host. Each heartbeat carries an absolute MCU
+deadline nominally 500 ms from transmission scheduling. Buffered PWM
+updates cannot extend this deadline. At expiry the MCU shuts down if
+the output is active or queued. Otherwise it blocks nonzero output until
+another heartbeat arrives. These are design timings, not measured stop
+times. A disconnected Mainsail browser does not stop a running Pi.
 
 The simulator stays disabled in printer mode. In laser mode it starts
 idle and disarmed with zero simulated power. Without an interlock pin,

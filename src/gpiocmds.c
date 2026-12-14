@@ -4,6 +4,7 @@
 //
 // This file may be distributed under the terms of the GNU GPLv3 license.
 
+#include "autoconf.h" // CONFIG_WANT_LASER_WATCHDOG
 #include "basecmd.h" // oid_alloc
 #include "board/gpio.h" // struct gpio_out
 #include "board/irq.h" // irq_disable
@@ -17,6 +18,9 @@ struct digital_out_s {
     struct gpio_out pin;
     uint32_t max_duration, cycle_time;
     struct move_queue_head mq;
+#if CONFIG_WANT_LASER_WATCHDOG
+    struct laser_watchdog *watchdog;
+#endif
     uint8_t flags;
 };
 
@@ -30,6 +34,28 @@ enum {
 };
 
 static uint_fast8_t digital_load_event(struct timer *timer);
+
+#if CONFIG_WANT_LASER_WATCHDOG
+// This timer is independent of the PWM queue. Only a live host may renew
+// it, and buffering or retransmitting a message cannot extend its deadline.
+struct laser_watchdog {
+    struct timer timer;
+    struct digital_out_s *output;
+    uint8_t active;
+};
+
+static uint_fast8_t
+laser_expire(struct timer *timer)
+{
+    struct laser_watchdog *w = container_of(
+        timer, struct laser_watchdog, timer);
+    struct digital_out_s *d = w->output;
+    w->active = 0;
+    if (d->flags & (DF_ON | DF_TOGGLING) || !move_queue_empty(&d->mq))
+        shutdown("Laser host watchdog expired");
+    return SF_DONE;
+}
+#endif
 
 // Software PWM toggle event
 static uint_fast8_t
@@ -63,6 +89,13 @@ digital_load_event(struct timer *timer)
     struct move_node *mn = move_queue_pop(&d->mq);
     struct digital_move *m = container_of(mn, struct digital_move, node);
     uint32_t on_duration = m->on_duration;
+#if CONFIG_WANT_LASER_WATCHDOG
+    struct laser_watchdog *w = d->watchdog;
+    if (on_duration && w
+        && (!w->active
+            || !timer_is_before(timer_read_time(), w->timer.waketime)))
+        shutdown("Laser output without host heartbeat");
+#endif
     uint8_t flags = on_duration ? DF_ON : 0;
     gpio_out_write(d->pin, flags);
     move_free(m);
@@ -128,6 +161,43 @@ DECL_COMMAND(command_config_digital_out,
              "config_digital_out oid=%c pin=%u value=%c"
              " default_value=%c max_duration=%u");
 
+#if CONFIG_WANT_LASER_WATCHDOG
+void
+command_config_laser_watchdog(uint32_t *args)
+{
+    struct digital_out_s *d = oid_lookup(args[0], command_config_digital_out);
+    if (d->watchdog || d->flags || !d->cycle_time || !d->max_duration)
+        shutdown("Invalid laser watchdog output");
+    struct laser_watchdog *w = alloc_chunk(sizeof(*w));
+    w->timer.func = laser_expire;
+    w->output = d;
+    d->watchdog = w;
+}
+DECL_COMMAND(command_config_laser_watchdog, "config_laser_watchdog oid=%c");
+
+void
+command_laser_heartbeat(uint32_t *args)
+{
+    struct digital_out_s *d = oid_lookup(args[0], command_config_digital_out);
+    struct laser_watchdog *w = d->watchdog;
+    uint32_t deadline = args[1];
+    irq_disable();
+    uint32_t now = timer_read_time();
+    if (!w || deadline - now > timer_from_us(550000)
+        || !timer_is_before(now, deadline)
+        || (w->active && !timer_is_before(now, w->timer.waketime)))
+        shutdown("Invalid laser heartbeat deadline");
+    if (w->active)
+        sched_del_timer(&w->timer);
+    w->active = 1;
+    w->timer.waketime = deadline;
+    sched_add_timer(&w->timer);
+    irq_enable();
+    sendf("laser_heartbeat_state oid=%c clock=%u", args[0], deadline);
+}
+DECL_COMMAND(command_laser_heartbeat, "laser_heartbeat oid=%c clock=%u");
+#endif
+
 void
 command_set_digital_out_pwm_cycle(uint32_t *args)
 {
@@ -178,6 +248,10 @@ void
 command_update_digital_out(uint32_t *args)
 {
     struct digital_out_s *d = oid_lookup(args[0], command_config_digital_out);
+#if CONFIG_WANT_LASER_WATCHDOG
+    if (d->watchdog)
+        shutdown("Unscheduled laser output");
+#endif
     sched_del_timer(&d->timer);
     if (!move_queue_empty(&d->mq))
         shutdown("update_digital_out not valid with active queue");
@@ -200,6 +274,10 @@ digital_out_shutdown(void)
     uint8_t i;
     struct digital_out_s *d;
     foreach_oid(i, d, command_config_digital_out) {
+#if CONFIG_WANT_LASER_WATCHDOG
+        if (d->watchdog)
+            d->watchdog->active = 0;
+#endif
         gpio_out_write(d->pin, d->flags & DF_DEFAULT_ON);
         d->flags = d->flags & DF_DEFAULT_ON ? DF_ON | DF_DEFAULT_ON : 0;
         move_queue_clear(&d->mq);

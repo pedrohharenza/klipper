@@ -29,6 +29,7 @@ class ModeFixture(unittest.TestCase):
 
     def boot(self):
         printer = self.printer = Mock(command_error=gcode.CommandError)
+        printer.config_error = configfile.error
         printer.is_shutdown.return_value = False
         printer.get_start_args.return_value = {'config_file': str(self.path)}
         printer.get_reactor().assert_no_pause = nullcontext
@@ -84,6 +85,13 @@ class ModeFixture(unittest.TestCase):
             macro = gcode_macro.load_config_prefix(section)
             self.objects[section.get_name()] = macro
         self.config.check_unused_options(cfg)
+        laser_obj = self.objects.get('laser')
+        if laser_obj and laser_obj.watchdog:
+            pin = laser_obj.pwm.pin
+            pin.get_oid.return_value = 7
+            mcu = pin.get_mcu()
+            mcu.print_time_to_clock.side_effect = lambda t: round(t * 1.e6)
+            mcu.register_config_callback.call_args.args[0]()
         send('klippy:connect')
         send('klippy:ready')
         self.run_cmd = self.gc.run_script_from_command

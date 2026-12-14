@@ -35,6 +35,8 @@ class MCU_queued_pwm:
         self._toolhead = self._mcu.get_printer().lookup_object("toolhead")
     def get_mcu(self):
         return self._mcu
+    def get_oid(self):
+        return self._oid
     def setup_max_duration(self, max_duration):
         self._max_duration = max_duration
     def setup_cycle_time(self, cycle_time, hardware_pwm=False):
