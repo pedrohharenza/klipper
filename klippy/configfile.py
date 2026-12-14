@@ -145,7 +145,8 @@ class ConfigFileReader:
         data, filename, saved = self._mode_source
         main = self.build_fileconfig(data, filename)
         if not main.has_section('machine_mode'):
-            raise error("[include_if] requires [machine_mode] in the main config")
+            raise error("[include_if] requires [machine_mode]"
+                        " in the main config")
         autosave = self.build_fileconfig(saved, '*AUTOSAVE*')
         mode = 'printer'
         for cfg in (autosave, main):
@@ -231,8 +232,10 @@ class ConfigFileReader:
                 del buf[:]
                 if conditional:
                     fields = header.split(None, 2)
-                    if len(fields) != 3 or fields[1] not in ('printer', 'laser'):
-                        raise error("Expected [include_if printer|laser filename]"
+                    if (len(fields) != 3
+                        or fields[1] not in ('printer', 'laser')):
+                        raise error("Expected [include_if printer|laser"
+                                    " filename]"
                                     " in '%s'" % filename)
                     if self.conditional_mode is None:
                         self.conditional_mode = self._select_mode()
@@ -254,7 +257,8 @@ class ConfigFileReader:
         self._parse_config(data, filename, fileconfig, set())
         if (self.conditional_mode is not None
             and fileconfig.has_option('machine_mode', 'mode')
-            and fileconfig.get('machine_mode', 'mode') != self.conditional_mode):
+            and fileconfig.get('machine_mode', 'mode')
+            != self.conditional_mode):
             raise error("An include overrides the selected machine mode")
         return fileconfig
 

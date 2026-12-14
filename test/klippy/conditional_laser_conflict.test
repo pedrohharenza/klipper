@@ -1,0 +1,3 @@
+DICTIONARY stm32f401.dict
+CONFIG conditional_laser_conflict.cfg
+SHOULD_FAIL

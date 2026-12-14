@@ -337,7 +337,8 @@ class GenericPrinterRail:
         if self.endstop_pin == 'none':
             mode = self.printer.lookup_object('machine_mode', None)
             if (self.name != 'stepper_z' or mode is None
-                or mode.mode != 'laser' or mode.kin not in ('cartesian', 'corexy')):
+                or mode.mode != 'laser'
+                or mode.kin not in ('cartesian', 'corexy')):
                 raise config.error("endstop_pin: none requires a Cartesian or"
                                    " CoreXY laser-mode stepper_z")
             self.endstop_pin = None

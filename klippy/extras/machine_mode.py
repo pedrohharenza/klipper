@@ -58,7 +58,8 @@ class MachineMode:
                                desc=self.cmd_GET_MACHINE_MODE_help)
         gcode.register_command('SET_MACHINE_MODE', self.cmd_SET_MACHINE_MODE,
                                desc=self.cmd_SET_MACHINE_MODE_help)
-        gcode.register_command('CANCEL_TOOL_CHANGE', self.cmd_CANCEL_TOOL_CHANGE,
+        gcode.register_command('CANCEL_TOOL_CHANGE',
+                               self.cmd_CANCEL_TOOL_CHANGE,
                                desc=self.cmd_CANCEL_TOOL_CHANGE_help)
         if self.focus_enabled():
             self._check_kinematics(config.error)
@@ -92,7 +93,8 @@ class MachineMode:
         pause = lookup('pause_resume', None)
         idle = lookup('idle_timeout', None)
         if ((sd and sd.is_active())
-            or (stats and stats.get_status(now)['state'] in ('printing', 'paused'))
+            or (stats and stats.get_status(now)['state']
+                in ('printing', 'paused'))
             or (pause and pause.get_status(now)['is_paused'])
             or (idle and idle.get_status(now)['state'] == 'Printing')):
             raise gcmd.error("Finish or cancel the current job first")
@@ -143,7 +145,8 @@ class MachineMode:
             " before changing toolhead wiring, then power on and home again."
             " Any Klipper restart loads the saved mode. Keep the laser"
             " disconnected (simulation only)." % (self.mode, mode))
-    cmd_CANCEL_TOOL_CHANGE_help = "Cancel a pending change before swapping tools"
+    cmd_CANCEL_TOOL_CHANGE_help = ("Cancel a pending change before"
+                                   " swapping tools")
     def cmd_CANCEL_TOOL_CHANGE(self, gcmd):
         if self.pending_mode is None:
             gcmd.respond_info("No tool change pending")
@@ -177,7 +180,8 @@ class MachineMode:
         now = self.printer.get_reactor().monotonic()
         print_time, estimated, empty = toolhead.check_busy(now)
         if not empty or print_time > estimated:
-            raise gcmd.error("Wait for movement to finish before adjusting focus")
+            raise gcmd.error("Wait for movement to finish before"
+                             " adjusting focus")
         pos = toolhead.get_position()
         pos[2] += distance
         self.printer.send_event('machine_mode:focus')

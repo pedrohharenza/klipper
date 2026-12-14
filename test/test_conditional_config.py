@@ -19,7 +19,8 @@ class ConditionalTest(unittest.TestCase):
         self.root = Path(temp.name)
         self.path = self.root / 'printer.cfg'
         self.printer = Mock(command_error=gcode.CommandError)
-        self.printer.get_start_args.return_value = {'config_file': str(self.path)}
+        self.printer.get_start_args.return_value = {
+            'config_file': str(self.path)}
         self.gc = Mock()
         self.objects = {'gcode': self.gc}
         self.printer.lookup_object = self.objects.get
@@ -40,7 +41,8 @@ class ConditionalTest(unittest.TestCase):
             shutil.copy(path, self.root)
         with self.path.open('a') as f:
             f.write(configfile.AUTOSAVE_HEADER + '#*# [bed_mesh default]\n'
-                    '#*# version = 1\n#*# [extruder]\n#*# pressure_advance = 0.04\n')
+                    '#*# version = 1\n#*# [extruder]\n'
+                    '#*# pressure_advance = 0.04\n')
         printer = self.read()
         stock = self.cfg.read_config(str(
             ROOT / 'config/printer-creality-ender3-s1-2021.cfg'))
@@ -85,6 +87,61 @@ class ConditionalTest(unittest.TestCase):
         self.assertEqual(restored.getsection('stepper_z').get('endstop_pin'),
                          'probe:z_virtual_endstop')
         self.assertFalse(restored.has_section('laser'))
+
+    def test_mode_precedence_before_conditional_include(self):
+        (self.root / 'print.cfg').write_text('[printer]\n')
+        (self.root / 'sim.cfg').write_text('[laser]\n')
+        includes = ('[include_if printer print.cfg]\n'
+                    '[include_if laser sim.cfg]\n[machine_mode]\n')
+        for explicit, saved, expected in (
+                (None, None, 'printer'), (None, 'laser', 'laser'),
+                ('printer', 'laser', 'printer'),
+                ('laser', 'printer', 'laser')):
+            with self.subTest(explicit=explicit, saved=saved):
+                data = includes
+                if explicit:
+                    data += 'mode: %s\n' % explicit
+                if saved:
+                    data += configfile.AUTOSAVE_HEADER
+                    data += '#*# [machine_mode]\n#*# mode = %s\n' % saved
+                self.path.write_text(data)
+                cfg = self.read()
+                self.assertEqual(cfg.has_section('laser'), expected == 'laser')
+                self.assertEqual(cfg.has_section('printer'),
+                                 expected == 'printer')
+        self.path.write_text(includes + 'mode: invalid\n')
+        with self.assertRaises(configfile.error):
+            self.read()
+
+    def test_conflict_fixture_rejects_fan_pin(self):
+        # SHOULD_FAIL in the native runner accepts any startup failure.
+        # Check that the fixture parses and exercises the intended conflict.
+        path = ROOT / 'test/klippy/conditional_laser_conflict.cfg'
+        self.printer.get_start_args.return_value = {'config_file': str(path)}
+        cfg = self.read()
+        ppins = self.objects['pins'] = pins.PrinterPins()
+        ppins.register_chip('mcu', Mock())
+        mode = machine_mode.load_config(cfg.getsection('machine_mode'))
+        self.assertEqual(mode.mode, 'laser')
+        self.assertTrue(cfg.has_section('laser'))
+        fan = cfg.getsection('fan').get('pin')
+        with self.assertRaisesRegex(pins.error, 'PC0 is reserved'):
+            ppins.get_pin_resolver('mcu').update_command(
+                'config_pwm_out pin=' + fan)
+
+    def test_shared_pin_scope_without_simulator(self):
+        self.path.write_text('[machine_mode]\nmode: laser\n'
+                             'shared_fan_pin: PC0\n[printer]\n'
+                             'kinematics: cartesian\n')
+        ppins = self.objects['pins'] = pins.PrinterPins()
+        for chip in ('mcu', 'aux'):
+            ppins.register_chip(chip, Mock())
+        machine_mode.load_config(self.read().getsection('machine_mode'))
+        cmd = 'config_digital_out pin=PC0'
+        with self.assertRaisesRegex(pins.error, 'reserved'):
+            ppins.get_pin_resolver('mcu').update_command(cmd)
+        self.assertEqual(ppins.get_pin_resolver('aux').update_command(cmd),
+                         cmd)
 
     def test_nested_glob_order_and_inactive_paths(self):
         self.path.write_text('[include common.cfg]\n[machine_mode]\n')

@@ -1,5 +1,6 @@
 # Exercise the Klipper command, macro and autosave paths without hardware.
 from contextlib import nullcontext
+import os
 import sys
 import tempfile
 import unittest
@@ -47,7 +48,8 @@ class ModeFixture(unittest.TestCase):
         printer.lookup_objects.side_effect = self.objects.items
         printer.load_object.side_effect = lambda cfg, key: self.objects[key]
         self.gc = self.objects['gcode'] = gcode.GCodeDispatch(printer)
-        self.config = self.objects['configfile'] = configfile.PrinterConfig(printer)
+        self.config = configfile.PrinterConfig(printer)
+        self.objects['configfile'] = self.config
         cfg = self.config.read_main_config()
         manager = self.objects['heaters'] = heaters.PrinterHeaters(cfg)
         self.nozzle = manager.heaters['extruder'] = Mock()
@@ -61,13 +63,58 @@ class ModeFixture(unittest.TestCase):
                 cfg.getsection('pause_resume'))
         self.objects['gcode_macro'] = gcode_macro.load_config(cfg)
         for section in cfg.get_prefix_sections('gcode_macro '):
-            self.objects[section.get_name()] = gcode_macro.load_config_prefix(section)
+            macro = gcode_macro.load_config_prefix(section)
+            self.objects[section.get_name()] = macro
         self.config.check_unused_options(cfg)
         send('klippy:ready')
         self.run_cmd = self.gc.run_script_from_command
 
 
 class SwitchTest(ModeFixture):
+    def test_conditional_simulator_round_trip(self):
+        self.path.with_name('sim.cfg').write_text('[laser]\n')
+        self.path.write_text(self.path.read_text()
+                             + '[include_if laser sim.cfg]\n')
+        self.boot()
+        for action, mode in ((None, 'printer'), ('LASER_MODE', 'laser'),
+                             ('PRINTER_MODE', 'printer')):
+            if action:
+                self.run_cmd(action)
+                self.assertEqual(self.mode.pending_mode, mode)
+                self.boot()
+            self.assertEqual(self.mode.mode, mode)
+            self.assertIsNone(self.mode.pending_mode)
+            self.assertEqual('laser' in self.objects, mode == 'laser')
+            for cmd in ('LASER_ARM', 'LASER_SIMULATE', 'GET_MACHINE_SAFETY'):
+                self.assertEqual(cmd in self.gc.ready_gcode_handlers,
+                                 mode == 'laser')
+            if mode == 'laser':
+                self.assertEqual(self.objects['laser'].state, 'idle')
+
+    def test_shutdown_during_prepare(self):
+        original = self.path.read_bytes()
+        self.printer.is_shutdown.return_value = True
+        with self.assertRaisesRegex(gcode.CommandError, 'Shutdown'):
+            self.run_cmd('LASER_MODE')
+        self.th.wait_moves.assert_called_once_with()
+        self.assertIsNone(self.mode.pending_mode)
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_restore_backup_on_install_failure(self):
+        original = self.path.read_bytes()
+        rename = os.rename
+        def fail_install(src, dst):
+            if str(src).endswith('_autosave.cfg'):
+                raise OSError('simulated install failure')
+            rename(src, dst)
+        with patch('configfile.os.rename', side_effect=fail_install):
+            with self.assertRaisesRegex(gcode.CommandError, 'Unable to write'):
+                self.run_cmd('LASER_MODE')
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertIsNone(self.mode.pending_mode)
+        self.boot()
+        self.assertEqual(self.mode.mode, 'printer')
+
     def check_buttons(self, focus):
         self.objects['webhooks'] = Mock()
         request = Mock()
@@ -96,7 +143,8 @@ class SwitchTest(ModeFixture):
         self.assertEqual(self.mode.mode, 'printer')
         self.nozzle.set_temp.assert_called_once_with(0.)
         self.objects['stepper_enable'].motor_off.assert_called_once_with()
-        self.objects['fan'].fan.set_speed_from_command.assert_called_once_with(0.)
+        fan = self.objects['fan'].fan
+        fan.set_speed_from_command.assert_called_once_with(0.)
         self.printer.request_exit.assert_not_called()
         self.assertEqual(self.mode.get_status(0.)['pending_mode'], 'laser')
         self.assertTrue(self.mode.get_status(0.)['tool_change_pending'])
@@ -112,7 +160,8 @@ class SwitchTest(ModeFixture):
                                ('FOCUS_DOWN_FINE', -.1), ('FOCUS_UP_FINE', .1)]:
             self.th.get_position.return_value = [0.] * 4
             self.run_cmd(button)
-            self.th.move.assert_called_with([0., 0., amount, 0.], 1., focus=True)
+            self.th.move.assert_called_with([0., 0., amount, 0.], 1.,
+                                            focus=True)
         self.run_cmd('PRINTER_MODE')
         self.assertEqual(self.mode.pending_mode, 'printer')
         self.assertEqual(self.mode.mode, 'laser')
@@ -129,10 +178,13 @@ class SwitchTest(ModeFixture):
         self.run_cmd('LASER_MODE')
         self.run_cmd('LASER_MODE')
         self.run_cmd('MACHINE_MODE_STATUS')
-        self.assertIn('pending_mode=laser', self.gc.respond_info.call_args[0][0])
-        for cmd in ('G1 X30', 'G28', 'M104 S180', 'SDCARD_PRINT_FILE FILENAME=x',
+        report = self.gc.respond_info.call_args[0][0]
+        self.assertIn('pending_mode=laser', report)
+        for cmd in ('G1 X30', 'G28', 'M104 S180',
+                    'SDCARD_PRINT_FILE FILENAME=x',
                     'SAVE_CONFIG', 'FORCE_MOVE STEPPER=stepper_x DISTANCE=1'):
-            with self.assertRaisesRegex(gcode.CommandError, 'Tool change pending'):
+            with self.assertRaisesRegex(gcode.CommandError,
+                                        'Tool change pending'):
                 self.run_cmd(cmd)
         move.assert_not_called()
         self.run_cmd('TURN_OFF_HEATERS')
@@ -193,7 +245,8 @@ class SwitchTest(ModeFixture):
         self.config.set('probe', 'z_offset', '1.5')
         with self.assertRaisesRegex(gcode.CommandError, 'pending'):
             self.run_cmd('LASER_MODE')
-        self.assertEqual(self.config.get_status(0.)['save_config_pending_items'],
+        pending = self.config.get_status(0.)['save_config_pending_items']
+        self.assertEqual(pending,
                          {'probe': {'z_offset': '1.5'}})
         self.assertEqual(self.path.read_bytes(), original)
         self.nozzle.set_temp.assert_not_called()
@@ -209,7 +262,8 @@ class SwitchTest(ModeFixture):
         self.printer.request_exit.assert_not_called()
 
     def test_included_mode_conflict(self):
-        self.path.with_name('other.cfg').write_text('[machine_mode]\nmode: printer\n')
+        self.path.with_name('other.cfg').write_text(
+            '[machine_mode]\nmode: printer\n')
         original = self.path.read_text() + '[include other.cfg]\n'
         self.path.write_text(original)
         self.boot()
@@ -238,6 +292,50 @@ class LaserTest(ModeFixture):
         self.assertEqual(status['armed'], state in ('armed', 'active'))
         self.assertEqual(status['simulated_power'], power)
         self.assertEqual(bool(status['fault']), state == 'fault')
+
+    def test_arm_blocked_during_jobs_and_motion(self):
+        self.objects['virtual_sdcard'] = Mock(is_active=lambda: True)
+        with self.assertRaisesRegex(gcode.CommandError, 'job'):
+            self.run_cmd('LASER_ARM')
+        del self.objects['virtual_sdcard']
+        self.th.check_busy.return_value = (0., 1., False)
+        with self.assertRaisesRegex(gcode.CommandError, 'movement'):
+            self.run_cmd('LASER_ARM')
+        self.check_state('idle')
+
+    def test_arm_interrupted_before_simulation(self):
+        for event in ('virtual_sdcard:reset_file', 'virtual_sdcard:start',
+                      'pause_resume:pause', 'pause_resume:cancel',
+                      'homing:homing_move_begin', 'machine_mode:focus',
+                      'toolhead:sync_print_time', 'idle_timeout:idle'):
+            with self.subTest(event=event):
+                self.run_cmd('LASER_ARM')
+                self.printer.send_event(event)
+                self.check_state('idle')
+                with self.assertRaisesRegex(gcode.CommandError, 'armed'):
+                    self.run_cmd('LASER_SIMULATE POWER=1')
+
+    def test_fault_survives_mode_change_cancellation(self):
+        self.run_cmd('LASER_ARM')
+        self.run_cmd('LASER_SIMULATE POWER=1')
+        self.printer.send_event('gcode:command_error')
+        self.run_cmd('PRINTER_MODE')
+        self.run_cmd('CANCEL_MODE_CHANGE')
+        self.check_state('fault')
+        with self.assertRaisesRegex(gcode.CommandError, 'fault'):
+            self.run_cmd('LASER_ARM')
+        self.run_cmd('RESET_MACHINE_FAULT')
+        self.check_state('idle')
+
+    def test_failed_switch_disarms(self):
+        self.run_cmd('LASER_ARM')
+        self.run_cmd('LASER_SIMULATE POWER=1')
+        with patch('configfile.os.rename', side_effect=OSError('failed')):
+            with self.assertRaises(gcode.CommandError):
+                self.run_cmd('PRINTER_MODE')
+        self.check_state('idle')
+        self.assertIsNone(self.mode.pending_mode)
+        self.assertEqual(self.mode.mode, 'laser')
 
     def test_timed_simulation(self):
         self.check_state('idle')

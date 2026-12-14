@@ -145,6 +145,25 @@ class ModeTest(unittest.TestCase):
         with self.assertRaises(configparser.Error):
             self.configure('invalid')
 
+    def test_printer_combined_move_and_retraction(self):
+        for mode in ('absent', None, 'printer'):
+            with self.subTest(mode=mode):
+                if mode != 'absent':
+                    self.configure(mode)
+                move = self.component(gcode_move.GCodeMove)
+                move.axis_map = {'X': 0, 'Z': 2, 'E': 3}
+                move.last_position = [0.] * 4
+                move.absolute_coord = move.allow_absolute_extrude = False
+                move.extrude_factor = 1.
+                move.speed = 5.
+                move.move_with_transform = Mock()
+                move.cmd_G1(command('G1', X='10', Z='1', E='2'))
+                move.move_with_transform.assert_called_once_with(
+                    [10., 0., 1., 2.], 5.)
+                move.cmd_G1(command('G1', E='-1'))
+                move.move_with_transform.assert_called_with(
+                    [10., 0., 1., 1.], 5.)
+
     def test_laser_homing(self):
         self.configure('laser')
         safe = self.component(safe_z_home.SafeZHoming)
