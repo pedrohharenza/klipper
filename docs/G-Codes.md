@@ -1020,8 +1020,12 @@ It preserves faults and is available during a pending tool change.
 
 #### GET_MACHINE_SAFETY
 
-`GET_MACHINE_SAFETY` reports mode, simulation selection, state, interlock status,
-arming timeout and any fault.
+`GET_MACHINE_SAFETY` reports mode, simulation selection, state, interlock
+status, arming timeout, host watchdog status and any fault. Both this
+command and `GET_LASER_STATUS` remain registered after Klipper shutdown
+while the host is reachable. Check the fault before restarting.
+Heartbeat loss during powered motion requires shutdown and fresh arming
+after recovery. A restored connection never resumes a laser job.
 
 #### RESET_MACHINE_FAULT
 

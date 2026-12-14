@@ -22,6 +22,11 @@ unittest result and process exit code.
 | `test_laser_gcode.py` | M3/M4/M5, S scaling, virtual XY moves, file isolation, pause, cancellation, faults and printer dispatch |
 | `test_laser_pwm.py` | PWM ownership, arming, duty, timeout, interruptions and preview isolation |
 | `test_laser_motion.py` | Planner timing, continuous joins and corners, M3 and M4 duty, watchdog refresh, travel, file execution and interruptions |
+| `test_laser_watchdog.py` | Heartbeat loss, reboot, deadlines, diagnostics and simulated MCU GPIO events |
+
+The native watchdog test compiles the actual GPIO handlers with a fake
+clock and output queue. It requires `cc` or a Visual Studio developer
+shell. Check for a skipped test if no compiler is available.
 
 The [Build test workflow](../.github/workflows/build-test.yaml) runs
 the host suite in the `machine-mode` job on pushes and pull requests.
@@ -38,7 +43,8 @@ ci_build/python-env/bin/python scripts/test_klippy.py -d ci_build/dict \
 The first case must start and accept XY motion. The second deliberately
 assigns the fan to reserved PC0 and must fail startup. The host suite
 checks the rejection reason. Keep the conflict fixture off the printer.
-The third case initializes the PWM driver and runs a dry preview.
+The third case initializes the PWM driver, runs a dry preview and checks
+physical arming and disarming without requesting a pulse.
 The fourth does the same with the queued motion driver.
 
 ## Pi Zero 2 W and Ender 3 S1 Pro checklist
@@ -88,6 +94,9 @@ throughout. Software tests cannot verify the electrical state of PC0.
       active. Use the [file preview](../docs/G-Codes.md#laser-file-preview)
       through Mainsail. Verify progress, virtual XY changes and zero
       physical motion. Check pause, rearming, resume and cancellation.
+- [ ] With the laser disconnected, confirm the controller has the updated
+      firmware with `CONFIG_WANT_LASER_WATCHDOG=y`. Verify older firmware
+      rejects the physical profile before any output test.
 - [ ] Optional electrical check with the laser still disconnected. Enable
       [PWM testing](../docs/G-Codes.md#laser_arm) and monitor the output
       with suitable test equipment. Record boot, reset and idle levels.
@@ -106,7 +115,10 @@ throughout. Software tests cannot verify the electrical state of PC0.
       consecutive straight segments and corners. Check M3 continuity, M4
       duty during cornering, and zero output during travel and after EOF.
       Interrupt a buffered job and confirm shutdown clears pending output.
-      Restore all three disabled defaults afterward.
+      While monitoring PC0 with the module disconnected, test Pi process
+      loss and communication loss separately during buffered motion.
+      Record time to zero output, check for delayed pulses and confirm
+      recovery starts disarmed. Restore all three disabled defaults.
 - [ ] Stage printer mode, power off and restore the Sprite and CR Touch.
       Verify printer startup, saved calibration and normal cooling again.
       If recovery is needed, restore the matching hardware and backed-up

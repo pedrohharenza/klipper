@@ -108,6 +108,13 @@ config WANT_SOFTWARE_I2C
     bool
     depends on WANT_I2C
     default y
+config WANT_LASER_WATCHDOG
+    bool "Support laser host watchdog"
+    depends on HAVE_GPIO
+    default y if MACH_STM32F401
+    help
+        Required for physical laser PWM in this fork. The watchdog
+        is inactive unless configured for a specific digital output.
 config WANT_HARD_PWM
     bool
     depends on HAVE_GPIO_HARD_PWM

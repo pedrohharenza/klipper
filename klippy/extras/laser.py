@@ -1,7 +1,7 @@
 # Laser simulation, stationary PWM testing and synchronized XY motion
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-from . import laser_gcode, laser_motion
+from . import laser_gcode, laser_motion, laser_watchdog
 
 PWM_DURATION = .250
 PWM_WATCHDOG = .500
@@ -14,13 +14,17 @@ class LaserPWM:
         self.pin.setup_start_value(0., 0.)
         self.pin.setup_max_duration(PWM_WATCHDOG)
         self.mcu = self.pin.get_mcu()
-        self.next_time = self.duty = 0.
+        self.next_time = self.duty = self.off_time = 0.
     def set_duty(self, now, duty):
         delay = self.mcu.min_schedule_time()
         when = max(self.next_time, self.mcu.estimated_print_time(now + delay))
         self.next_time = when + delay
         self.duty = duty
+        if not duty:
+            self.off_time = when
         self.pin.set_pwm(when, duty)
+    def test_pending(self, now):
+        return self.duty or self.off_time > self.mcu.estimated_print_time(now)
 
 class Laser:
     def __init__(self, config):
@@ -46,6 +50,7 @@ class Laser:
                 buttons.register_buttons([pin], self._interlock_changed)
         self.reactor = printer.get_reactor()
         self.pwm = None
+        self.watchdog = None
         self.pwm_armed = False
         self.motion = None
         self.motion_armed = False
@@ -61,6 +66,7 @@ class Laser:
             raise config.error("enable_motion_sync requires enable_pwm")
         if enabled and self.machine.mode == 'laser':
             self.pwm = LaserPWM(config, self.machine, cycle, sync)
+            self.watchdog = laser_watchdog.LaserWatchdog(printer, self.pwm.pin)
             if sync:
                 if self.machine.kin not in ('cartesian', 'corexy'):
                     raise config.error("Laser motion requires cartesian"
@@ -72,6 +78,8 @@ class Laser:
         self.fault = None
         printer.register_event_handler('klippy:ready', self._ready)
         printer.register_event_handler('klippy:shutdown', self._shutdown)
+        printer.register_event_handler('klippy:analyze_shutdown',
+                                       self._analyze_shutdown)
         printer.register_event_handler('klippy:disconnect', self._disable)
         printer.register_event_handler('gcode:request_restart', self._disable)
         printer.register_event_handler('machine_mode:prepare_change',
@@ -99,6 +107,8 @@ class Laser:
                     'LASER_ARM', 'LASER_DISARM', 'GET_MACHINE_SAFETY',
                     'RESET_MACHINE_FAULT'):
             gcode.register_command(cmd, getattr(self, 'cmd_' + cmd),
+                                   when_not_ready=cmd in ('GET_MACHINE_SAFETY',
+                                                          'GET_LASER_STATUS'),
                                    desc=getattr(self, 'cmd_' + cmd + '_help'))
     def _ready(self):
         if self.machine.mode == 'laser' and self.state == 'disabled':
@@ -108,6 +118,8 @@ class Laser:
                                       or self.motion.pending)):
             self._stop()
     def _stop(self, *args):
+        if self.watchdog:
+            self.watchdog.stop()
         if self.motion_armed:
             self.motion_armed = False
             self.motion.stop()
@@ -154,9 +166,15 @@ class Laser:
         self._stop()
         self.fault = reason
         self.state = 'fault'
+        if (self.pwm and not self.printer.is_shutdown()
+            and self.pwm.test_pending(self.reactor.monotonic())):
+            self.printer.invoke_shutdown(reason)
     def _shutdown(self):
         if self.state in ('active', 'armed', 'idle'):
             self._set_fault('Klipper shutdown')
+    def _analyze_shutdown(self, msg, details):
+        if self.fault == 'Klipper shutdown':
+            self.fault = details.get('reason') or msg
     def _error(self):
         if self.state == 'active':
             self._set_fault('Command error during laser operation')
@@ -164,7 +182,8 @@ class Laser:
             self._stop()
     def _interlock_changed(self, eventtime, closed):
         self.interlock = 'closed' if closed else 'open'
-        if not closed and self.state in ('armed', 'active'):
+        if not closed and (self.state in ('armed', 'active')
+                           or (self.pwm and self.pwm.test_pending(eventtime))):
             self._set_fault('Interlock opened')
     def _check_ready(self, gcmd, required, allow_paused=False):
         if (self.state != required or self.machine.mode != 'laser'
@@ -177,6 +196,9 @@ class Laser:
         self.machine.check_idle(gcmd, allow_paused)
         if required == 'armed':
             self._check_deadline(gcmd)
+            if ((self.pwm_armed or self.motion_armed)
+                and not self.watchdog.check(self.reactor.monotonic())):
+                raise gcmd.error("Laser host watchdog expired")
     def _check_deadline(self, gcmd):
         if self.reactor.monotonic() >= self.arm_deadline:
             self._stop()
@@ -355,6 +377,8 @@ class Laser:
             if not self.motion:
                 raise gcmd.error("Laser motion sync is disabled")
             self.motion.check_axes()
+        if pwm or motion:
+            self.watchdog.start()
         self.motion_armed = bool(motion)
         self.pwm_armed = bool(pwm)
         self.arm_deadline = self.reactor.monotonic() + self.arm_timeout
@@ -375,10 +399,13 @@ class Laser:
         simulation = not (self.pwm_armed or self.motion_armed)
         gcmd.respond_info("simulation=%s motion_armed=%s"
                           " mode=%s state=%s interlock=%s"
-                          " arm_timeout=%g fault=%s"
+                          " arm_timeout=%g host_watchdog=%s fault=%s"
                           % (str(simulation).lower(), self.motion_armed,
                              self.machine.mode, self.state, self.interlock,
-                             self.arm_timeout, self.fault or 'none'))
+                             self.arm_timeout, self._watchdog_status(),
+                             self.fault or 'none'))
+    def _watchdog_status(self):
+        return self.watchdog.status() if self.watchdog else 'unconfigured'
     def get_status(self, eventtime):
         p = self.program
         moving = bool(self.source and eventtime < self.move_end)
@@ -403,6 +430,7 @@ class Laser:
                 'last_move': p.last_move,
                 'armed': self.state in ('armed', 'active'),
                 'arm_timeout': self.arm_timeout, 'interlock': self.interlock,
+                'host_watchdog': self._watchdog_status(),
                 'simulation': not (self.pwm_armed or self.motion_armed),
                 'motion_sync_enabled': self.motion is not None,
                 'continuous_motion': bool(self.motion and
@@ -436,6 +464,7 @@ class Laser:
                           " motion_sync_enabled=%(motion_sync_enabled)s"
                           " continuous_motion=%(continuous_motion)s"
                           " motion_armed=%(motion_armed)s"
+                          " host_watchdog=%(host_watchdog)s"
                           " simulated_power=%(simulated_power)g"
                           " power_mode=%(power_mode)s S=%(s_value)g"
                           " moving=%(moving)s file_state=%(file_state)s"
