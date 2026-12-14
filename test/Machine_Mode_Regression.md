@@ -20,21 +20,24 @@ unittest result and process exit code.
 | `test_machine_mode_switching.py` | Macro visibility, saved modes, interrupted writes, cancellation, arming, interlocks and faults |
 | `test_conditional_config.py` | Include selection, calibration retention, endstops and shared pin conflicts |
 | `test_laser_gcode.py` | M3/M4/M5, S scaling, virtual XY moves, file isolation, pause, cancellation, faults and printer dispatch |
+| `test_laser_pwm.py` | PWM ownership, arming, duty, timeout, interruptions and preview isolation |
 
 The [Build test workflow](../.github/workflows/build-test.yaml) runs
 the host suite in the `machine-mode` job on pushes and pull requests.
 The separate `build` job compiles MCU dictionaries and runs Klippy
 startup tests. On Linux with that build environment already prepared,
-repeat the two laser startup cases with
+repeat the laser startup cases with
 
 ```sh
 ci_build/python-env/bin/python scripts/test_klippy.py -d ci_build/dict \
-    test/klippy/conditional_laser.test test/klippy/conditional_laser_conflict.test
+    test/klippy/conditional_laser.test test/klippy/conditional_laser_conflict.test \
+    test/klippy/laser_pwm.test
 ```
 
 The first case must start and accept XY motion. The second deliberately
 assigns the fan to reserved PC0 and must fail startup. The host suite
 checks the rejection reason. Keep the conflict fixture off the printer.
+The third case initializes the PWM driver and runs a dry preview.
 
 ## Pi Zero 2 W and Ender 3 S1 Pro checklist
 
@@ -83,6 +86,12 @@ throughout. Software tests cannot verify the electrical state of PC0.
       active. Use the [file preview](../docs/G-Codes.md#laser-file-preview)
       through Mainsail. Verify progress, virtual XY changes and zero
       physical motion. Check pause, rearming, resume and cancellation.
+- [ ] Optional electrical check with the laser still disconnected. Enable
+      [PWM testing](../docs/G-Codes.md#laser_arm) and monitor the output
+      with suitable test equipment. Record boot, reset and idle levels.
+      Verify previews never pulse, then measure duty, frequency and duration
+      of a single test. Check stop latency, emergency shutdown and host loss.
+      Restore the default disabled setting and restart after testing.
 - [ ] Stage printer mode, power off and restore the Sprite and CR Touch.
       Verify printer startup, saved calibration and normal cooling again.
       If recovery is needed, restore the matching hardware and backed-up

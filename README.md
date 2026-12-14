@@ -15,9 +15,11 @@ supports timed simulations and [G-code previews](docs/G-Codes.md#laser)
 with M3, M4, M5 and S. Arm before each run. In laser mode with
 `[laser]`, virtual SD files run as previews with simulated XY motion.
 Normal disarmed console moves can still move the machine.
-The Ender profile reserves
-the shared hotend fan pin PC0 in laser mode. Keep the laser
-disconnected when testing the Ender 3 S1 Pro configuration.
+The Ender profile reserves the shared hotend fan pin PC0 in laser mode.
+An optional [PWM test](docs/G-Codes.md#laser_arm) can drive the pin
+for a short stationary measurement. It is disabled by default.
+Keep the laser disconnected. Engraving and synchronized output are
+still pending.
 
 To prepare a toolhead change from Mainsail, follow the
 [setup instructions](docs/Config_Reference.md#machine_mode) and install

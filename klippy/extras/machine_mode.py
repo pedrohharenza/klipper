@@ -34,7 +34,7 @@ class MachineMode:
         self.printer = config.get_printer()
         self.mode = config.getchoice('mode', list(RESTRICTIONS), 'printer')
         self.pending_mode = None
-        shared = config.get('shared_fan_pin', None)
+        self.shared = shared = config.get('shared_fan_pin', None)
         if shared is not None and self.mode == 'laser':
             # Reserve the physical name at MCU command resolution so even
             # aliases and duplicate_pin_override cannot assign this output.
@@ -43,7 +43,8 @@ class MachineMode:
             if not pin['pin']:
                 raise config.error("Expected a physical shared_fan_pin")
             resolver = pins.get_pin_resolver(pin['chip_name'])
-            resolver.reserve_pin(pin['pin'], 'laser mode (shared fan output)')
+            self.reservation = 'laser mode (shared fan output)'
+            resolver.reserve_pin(pin['pin'], self.reservation)
         self.z_mode = config.getchoice('laser_z_mode',
                                        ['disabled', 'relative'], 'disabled')
         self.z_speed = config.getfloat('laser_z_speed', 1., above=0.)
@@ -65,6 +66,18 @@ class MachineMode:
             self._check_kinematics(config.error)
             gcode.register_command('LASER_FOCUS', self.cmd_LASER_FOCUS,
                                    desc=self.cmd_LASER_FOCUS_help)
+    def setup_laser_pwm(self, config):
+        if self.mode != 'laser' or not self.shared:
+            raise config.error("Laser PWM requires laser mode and"
+                               " shared_fan_pin")
+        pins = self.printer.lookup_object('pins')
+        pin = pins.parse_pin(self.shared)
+        resolver = pins.get_pin_resolver(pin['chip_name'])
+        # Only the PWM configuration may use this physical pin, even
+        # with duplicate_pin_override or an alias in another section.
+        output = pins.setup_pin('pwm', self.shared)
+        resolver.allow_one_assignment(pin['pin'], self.reservation)
+        return output
     def focus_enabled(self):
         return self.mode == 'laser' and self.z_mode == 'relative'
     def _check_kinematics(self, error):

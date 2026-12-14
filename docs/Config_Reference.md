@@ -106,7 +106,7 @@ laser Z mode. Selecting laser mode does not enable laser output.
 #   The default is printer.
 #shared_fan_pin:
 #   Optional physical MCU pin name, e.g. PC0 on the S1 Pro. In laser
-#   mode reserve it against MCU pin assignments even without [laser].
+#   mode reserve it for optional laser PWM even without [laser].
 #   Use the actual pin name without inversion or a board alias.
 #   Printer mode leaves the pin available for normal fan control.
 #laser_z_mode: disabled
@@ -155,21 +155,26 @@ request +1 and -1 mm respectively. The `_FINE` variants request ±0.1 mm.
 
 ### [laser]
 
-Optional host-side output simulation for [machine_mode](#machine_mode).
-The simulator drives no MCU outputs. It cannot engrave, measure optical
-power, or switch off hardware driven by another part of the configuration.
-Klipper rejects a `pin` setting in this section.
+Optional simulation and electrical PWM tests for [machine_mode](#machine_mode).
+Keep the laser disconnected. Only an explicitly armed PWM test can drive
+the shared output. Motion synchronization and engraving are unavailable.
 
 Add the following section to a configuration that already has
 `[machine_mode]` and restart Klipper.
 
 ```
 [laser]
+#enable_pwm: False
+#   Permit a stationary PWM test in laser mode. Requires the physical
+#   shared_fan_pin in [machine_mode]. No output is allocated by default.
+#pwm_cycle_time: 0.001
+#   MCU software PWM period in seconds, from 0.001 to 0.025.
+#   The 1 kHz default is a test setting. Verify the board independently.
 #arm_timeout: 60
 #   Positive, finite seconds to start a simulation after arming. Also
 #   limits inactivity between console preview commands or file moves.
 #s_max: 1000
-#   Positive, finite S value for full simulated power. Match the
+#   Positive, finite S value for full simulation or PWM duty. Match the
 #   scale used by your G-code exporter.
 #interlock_pin:
 #   Optional digital input monitored in laser mode. Logical high means
@@ -180,8 +185,9 @@ The simulator stays disabled in printer mode. In laser mode it starts
 idle and disarmed with zero simulated power. Without an interlock pin,
 the simulator permits arming and reports `unconfigured`. An open signal
 while armed or active stops the simulation and latches a fault.
-This host input only affects simulation. It cannot cut electrical power.
-Use the [simulation commands](G-Codes.md#laser)
+The host input also requests a stop during a PWM test. It cannot cut
+electrical power. Use independent hardware protection.
+Use the [laser commands](G-Codes.md#laser)
 in the Mainsail console and inspect [laser status](Status_Reference.md#laser)
 through Moonraker. Removing the section and restarting removes the simulator.
 
@@ -215,7 +221,12 @@ assigns `PC0` to the hotend fan. The [fork profile](../config/ender3-s1-pro-mode
 sets `shared_fan_pin: PC0` in the common `[machine_mode]` section.
 In printer mode the automatic fan can run even during a pending tool
 change. In laser mode a conflicting MCU pin assignment prevents startup.
-The reservation does not set an electrical level or detect attached tools.
+The reservation alone does not set an electrical level or detect tools.
+For disconnected electrical testing only, set `enable_pwm: True` in the
+laser profile and restart. The driver requests active-high software PWM
+with zero startup and shutdown duty. Boot and reset levels are unverified.
+The normal Mainsail arm button still selects simulation. See
+[LASER_ARM](G-Codes.md#laser_arm) for the separate test procedure.
 Existing installations must copy the updated configuration or add the
 option explicitly. The expansion port wiring, signal polarity, and electrical
 requirements for the specific board revision remain unverified.

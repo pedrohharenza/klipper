@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'klippy'))
-import configfile, gcode, webhooks
+import configfile, gcode, pins, webhooks
 from extras import gcode_macro, heaters, laser, machine_mode, pause_resume
 from extras import gcode_move, print_stats, virtual_sdcard
 
@@ -45,6 +45,13 @@ class ModeFixture(unittest.TestCase):
         self.th.get_position.return_value = [0.] * 4
         self.objects = {'toolhead': self.th, 'stepper_enable': Mock(),
                         'fan': Mock(), 'buttons': Mock()}
+        ppins = self.objects['pins'] = pins.PrinterPins()
+        self.mcu = Mock()
+        self.pin = self.mcu.setup_pin.return_value
+        self.pin.get_mcu.return_value = self.mcu
+        self.mcu.min_schedule_time.return_value = .1
+        self.mcu.estimated_print_time.side_effect = lambda t: t
+        ppins.register_chip('mcu', self.mcu)
         printer.lookup_object = self.objects.get
         printer.lookup_objects.side_effect = self.objects.items
         printer.load_object.side_effect = lambda cfg, key: self.objects[key]

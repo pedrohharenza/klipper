@@ -865,8 +865,8 @@ for more details on each of these parameters.
 
 ### [laser]
 
-These commands require the [laser simulator](Config_Reference.md#laser).
-Keep the physical laser disconnected. The simulator never drives PWM.
+These commands require [laser](Config_Reference.md#laser).
+Keep the physical laser disconnected. The default is simulation.
 
 #### Laser file preview
 
@@ -935,14 +935,27 @@ or paused preview resume. Start it within
 `arm_timeout` seconds (default 60). A configured interlock must report
 closed. Arming alone leaves simulated power at zero.
 
+**Stationary electrical test only.** With the laser disconnected and
+`enable_pwm: True`, use `LASER_ARM PWM=1` on an idle machine. Send one
+console `M3 S<value>` within the arming window. S is required and sets
+duty to S divided by `s_max`. For example, with `s_max: 1000`, `M3 S250`
+requests 25% duty. Zero disarms. M4, standalone S, motion and previews
+are rejected during PWM arming. Each test requires fresh arming.
+
+The host schedules off after 250 ms. M5, LASER_OFF and LASER_DISARM
+request an earlier stop. Scheduled transitions have latency and cannot
+retract an already queued pulse. A missed off update triggers the MCU's
+500 ms output watchdog and shutdown. Verify actual timing and levels
+independently. No G-code file can request PWM through the preview worker.
+
 #### LASER_DISARM
 
-`LASER_DISARM` immediately ends any simulation and cancels arming.
+`LASER_DISARM` ends simulation, requests zero PWM and cancels arming.
 It preserves faults and is available during a pending tool change.
 
 #### GET_MACHINE_SAFETY
 
-`GET_MACHINE_SAFETY` reports mode, simulator state, interlock status,
+`GET_MACHINE_SAFETY` reports mode, simulation selection, state, interlock status,
 arming timeout and any fault.
 
 #### RESET_MACHINE_FAULT
@@ -971,13 +984,13 @@ error before using `RESET_MACHINE_FAULT` or restarting after shutdown.
 
 #### LASER_OFF
 
-`LASER_OFF` stops and disarms the simulator immediately. It does not clear a
-fault or affect any physical output.
+`LASER_OFF` stops simulation, requests zero PWM and disarms.
+It preserves faults.
 
 #### GET_LASER_STATUS
 
-`GET_LASER_STATUS` reports the simulator state, simulated power, and any
-fault in the console.
+`GET_LASER_STATUS` reports state, simulated power, PWM availability,
+requested duty and any fault in the console.
 
 ### [led]
 
