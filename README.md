@@ -4,6 +4,32 @@ Welcome to the Klipper project!
 
 https://www.klipper3d.org/
 
+## Fork development workflow
+
+This fork adds optional machine modes while preserving Klipper's printer
+behavior. Laser control is under development; the current mode selection
+only records and reports the configured mode and does not enable engraving.
+
+| Branch | Purpose |
+| --- | --- |
+| `master` | Tracks original Klipper's `upstream/master`, without fork-specific changes. |
+| `main` | Tested releases of this fork. |
+| `develop` | Integrates features and selected upstream updates before release. |
+| `feature/*` | Individual changes, with pull requests targeting `develop`. |
+
+Create feature and documentation branches from `develop`. Merge completed
+changes into `develop`, test them together, and then promote them to `main`.
+Tag tested fork releases so an exact working version can be restored.
+
+Keep `master` aligned with upstream independently. To adopt a newer Klipper
+release, create an integration branch from `develop`, merge the selected
+upstream release tag, resolve conflicts, and test before merging back into
+`develop`. Updating `master` does not automatically update the fork's other
+branches. Keep fork-specific documentation on the fork's development and
+release branches rather than on `master`.
+
+## About Klipper
+
 The Klipper firmware controls 3d-Printers. It combines the power of a
 general purpose computer with one or more micro-controllers. See the
 [features document](https://www.klipper3d.org/Features.html) for more
