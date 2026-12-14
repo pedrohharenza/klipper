@@ -80,8 +80,9 @@ pins such as "extra_mcu:ar9" may then be used elsewhere in the config
 
 Optional startup mode selection. When this section is absent, existing
 printer behavior is unchanged and no `machine_mode` status object is
-created. Changing the mode requires editing the configuration and issuing
-`RESTART`.
+created. [SET_MACHINE_MODE](G-Codes.md#set_machine_mode) saves a new
+selection and restarts Klipper. Keep `mode` in the main `printer.cfg`
+file. An explicit `mode` in an included file conflicts with `SAVE_CONFIG`.
 
 In `laser` mode, Klipper rejects nonzero targets for all heaters,
 including generic heaters, and disables PID calibration. Temperature
@@ -119,6 +120,30 @@ Klipper starts. Check physical clearance before jogging. Klipper cannot
 determine the distance to the mechanical limits without a Z reference.
 The offset tracks commanded moves and cannot account for lost steps or
 movement while the motors are off.
+
+#### Mainsail setup
+
+Copy [sample-machine-mode.cfg](../config/sample-machine-mode.cfg) into
+Mainsail's configuration folder alongside `printer.cfg`. In `printer.cfg`,
+add the following above the auto-generated block. If `[machine_mode]`
+already exists, keep that section and add only the include.
+
+```
+[machine_mode]
+mode: printer
+laser_z_mode: disabled
+
+[include sample-machine-mode.cfg]
+```
+
+Save and restart. Use `PRINTER_MODE` and `LASER_MODE` in the Macros panel
+to switch. Each change restarts Klipper, so home again before moving.
+`MACHINE_MODE_STATUS` reports the active mode in the console. The standard
+dashboard controls remain visible. After reconnecting, the four focus
+buttons appear only in laser mode with `laser_z_mode: relative`. Update
+the sample file on the printer if you installed an earlier version.
+`FOCUS_UP` and `FOCUS_DOWN`
+request +1 and -1 mm respectively. The `_FINE` variants request ±0.1 mm.
 
 ## Common kinematic settings
 
@@ -1603,6 +1628,10 @@ G-Code macros (one may define any number of sections with a
 
 ```
 [gcode_macro my_cmd]
+#requires_laser_focus: False
+#   If True, register this macro only when [machine_mode] selects laser
+#   mode with relative focus enabled. Otherwise the command and its
+#   dashboard button are unavailable. Requires [machine_mode] when True.
 #gcode:
 #   A list of G-Code commands to execute in place of "my_cmd". See
 #   docs/Command_Templates.md for G-Code format. This parameter must

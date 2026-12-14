@@ -353,8 +353,9 @@ The following information is available in the
 - `laser_z_offset`: Signed sum of commanded focus adjustments in mm
   since startup. The physical Z position remains unknown.
 
-For example, a macro can read `printer.machine_mode.mode`. Changing the
-mode requires a configuration edit and `RESTART`.
+For example, a macro can read `printer.machine_mode.mode`.
+[SET_MACHINE_MODE](G-Codes.md#set_machine_mode) restarts Klipper.
+Read the new mode after reconnecting.
 
 ## manual_probe
 

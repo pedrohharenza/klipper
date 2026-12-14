@@ -76,7 +76,8 @@ class ModeTest(unittest.TestCase):
         th = self.planner()
         mode = self.configure('laser')
         self.assertEqual(mode.get_status(0.)['laser_z_mode'], 'disabled')
-        self.objects['gcode'].register_command.assert_not_called()
+        registered = self.objects['gcode'].register_command.call_args_list
+        self.assertNotIn('LASER_FOCUS', [call[0][0] for call in registered])
         th.kin.limits[2] = (0., 200.)
         with self.assertRaisesRegex(gcode.CommandError, 'Z movement'):
             th.move([10., 20., 1., 0.], 5.)
