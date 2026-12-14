@@ -74,6 +74,26 @@ pins such as "extra_mcu:ar9" may then be used elsewhere in the config
 # See the "mcu" section for configuration parameters.
 ```
 
+## Machine mode
+
+### [machine_mode]
+
+Optional startup mode selection. When this section is absent, existing
+printer behavior is unchanged and no `machine_mode` status object is
+created. Changing the mode requires editing the configuration and issuing
+`RESTART`.
+
+This currently records and reports the selected mode only. Selecting
+`laser` does not enable laser control or restrict heater, extrusion, or
+motion commands. It does not make the machine ready for engraving.
+
+```
+[machine_mode]
+#mode: printer
+#   The startup machine mode. Choices are printer and laser.
+#   The default is printer.
+```
+
 ## Common kinematic settings
 
 ### [printer]
