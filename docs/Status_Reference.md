@@ -329,6 +329,9 @@ fields in the `laser` object, accessible in macros as `printer.laser`.
   Move history stays available until the next preview starts.
 - `simulation` is false while a PWM test or motion session is armed or active.
 - `motion_sync_enabled` indicates that the queued PWM driver is configured.
+- `continuous_motion` reports whether powered file moves may share lookahead.
+  File progress, S, mode and position can reflect lines already read ahead.
+  Use `pwm_duty` for the duty scheduled at the current MCU time.
 - `motion_armed` is true when real XY motion and synchronized PWM are
   authorized. During this session `moving` and `pwm_duty` follow the
   scheduled segment on the MCU clock. For M4, `requested_power` is the

@@ -393,7 +393,7 @@ class ToolHead:
         last_move = self.lookahead.get_last()
         if last_move is not None:
             last_move.limit_next_junction_speed(speed)
-    def move(self, newpos, speed, focus=False):
+    def move(self, newpos, speed, focus=False, timing_callback=None):
         move = Move(self, self.commanded_pos, newpos, speed)
         if not move.move_d:
             return
@@ -408,6 +408,9 @@ class ToolHead:
         for e_index, ea in enumerate(self.extra_axes):
             if move.axes_d[e_index + 3]:
                 ea.check_move(move, e_index + 3)
+        # Attach before add_move can flush lookahead or yield to the reactor.
+        if timing_callback is not None:
+            move.timing_callbacks.append(lambda end: timing_callback(move, end))
         self.commanded_pos[:] = move.end_pos
         want_flush = self.lookahead.add_move(move)
         if want_flush:

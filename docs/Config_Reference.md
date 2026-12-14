@@ -171,6 +171,11 @@ Add the following section to a configuration that already has
 #   Requires enable_pwm. Select synchronized M3 and M4 in place of
 #   stationary PWM testing. Only Cartesian and CoreXY are supported. Keep input
 #   shaping and dual carriage out of the laser profile.
+#continuous_motion: False
+#   Requires enable_motion_sync. Plan consecutive powered G1 moves
+#   together in explicitly motion-armed virtual SD jobs. Default False
+#   keeps the full stop between moves. Console and preview behavior
+#   is unchanged.
 #pwm_cycle_time: 0.001
 #   MCU software PWM period in seconds, from 0.001 to 0.025.
 #   The 1 kHz default is a test setting. Verify the board independently.

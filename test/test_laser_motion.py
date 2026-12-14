@@ -1,6 +1,6 @@
 # Exercise synchronized XY moves through the real Python lookahead queue.
 from unittest.mock import Mock, patch
-from test_machine_mode import toolhead, cartesian
+from test_machine_mode import toolhead, cartesian, extruder
 from test_machine_mode_switching import ModeFixture, configfile, gcode
 from extras import pwm_tool
 
@@ -41,7 +41,8 @@ class MotionTest(ModeFixture):
             stepper.get_step_dist.return_value = .01
             stepper.calc_position_from_coord.side_effect = lambda p, i=i: p[i]
         th.kin.get_steppers = lambda: steppers
-        th.extra_axes = [Mock()]
+        th.extra_axes = [extruder.DummyExtruder(self.printer)]
+        th.can_pause = True
         th.max_velocity, th.max_accel = 50., 500.
         th.mcr_pseudo_accel, th.junction_deviation = 250., .01
         th.lookahead = toolhead.LookAheadQueue()
@@ -296,3 +297,153 @@ class MotionTest(ModeFixture):
         self.printer.invoke_shutdown.assert_called_once()
         self.assertEqual(self.laser.state, 'fault')
         self.pin.set_pwm.assert_not_called()
+
+    def test_continuous_config(self):
+        self.assertFalse(self.laser.get_status(100.)['continuous_motion'])
+        data = self.data + 'continuous_motion: True\n'
+        self.path.write_text(data)
+        with patch.object(pwm_tool, 'MCU_queued_pwm'):
+            self.boot()
+        self.assertTrue(self.objects['laser'].get_status(100.)[
+            'continuous_motion'])
+        self.path.write_text(data.replace('enable_motion_sync: True', ''))
+        with self.assertRaisesRegex(configfile.error, 'enable_motion_sync'):
+            self.boot()
+
+    def test_continuous_straight_and_corner(self):
+        self.laser.motion.continuous = True
+        self.run_file('M3 S300\nG1 X15 F1200\nG1 X20\nG1 Y25')
+        self.assertEqual(self.laser.file_state, 'complete')
+        a, b, c = [m.args for m in self.th.trapq_append.call_args_list]
+        self.assertAlmostEqual(sum(a[1:5]), b[1])
+        self.assertAlmostEqual(sum(b[1:5]), c[1])
+        self.assertAlmostEqual(b[11], 20.)
+        self.assertGreater(c[11], 0.)
+        self.assertLess(c[11], 20.)
+        on, off = self.pin.set_pwm.call_args_list
+        self.assertAlmostEqual(on.args[0], a[1])
+        self.assertEqual(on.args[1], .3)
+        self.assertAlmostEqual(off.args[0], sum(c[1:5]))
+        self.assertEqual(off.args[1], 0.)
+        self.assertGreaterEqual(self.reactor.monotonic(), off.args[0])
+        self.printer.invoke_shutdown.assert_not_called()
+
+    def test_continuous_modal_power(self):
+        self.laser.motion.continuous = True
+        self.run_file('M3 S200\nG1 X15 F600\nS400\nG1 X20\n'
+                      'M4 S600\nG1 X25 F1200\nG1 X30\nM5')
+        self.assertEqual(self.laser.file_state, 'complete')
+        moves = [m.args for m in self.th.trapq_append.call_args_list]
+        events = [e.args for e in self.pin.set_pwm.call_args_list]
+        for i, duty in enumerate((.2, .4)):
+            self.assertAlmostEqual(events[i][0], moves[i][1])
+            self.assertEqual(events[i][1], duty)
+        self.assertAlmostEqual(events[2][0], moves[2][1])
+        self.assertGreater(events[2][1], .3)
+        self.assertLess(events[2][1], .6)
+        self.assertTrue(all(d > 0. for t, d in events[:-1]))
+        self.assertAlmostEqual(events[-1][0], sum(moves[-1][1:5]))
+        self.assertEqual(events[-1][1], 0.)
+
+    def test_continuous_travel_and_off(self):
+        self.laser.motion.continuous = True
+        self.run_file('M3 S500\nG1 X12\nG0 X15\nG1 X18\nG1 X19 S0\n'
+                      'G1 X22 S200\nM5\nG1 X25')
+        self.assertEqual(self.laser.file_state, 'complete')
+        moves = [m.args for m in self.th.trapq_append.call_args_list]
+        events = [e.args for e in self.pin.set_pwm.call_args_list]
+        self.assertEqual([d for t, d in events], [.5, 0., .5, 0., .2, 0.])
+        for i in (0, 2, 4):
+            self.assertAlmostEqual(events[i][0], moves[i][1])
+            self.assertAlmostEqual(events[i+1][0], sum(moves[i][1:5]))
+            self.assertLess(events[i+1][0], moves[i+1][1])
+
+    def test_continuous_lazy_flush(self):
+        self.laser.motion.continuous = True
+        self.run_file('M3 S350\nG91\nF600\n' + 'G1 X0.1\n' * 400)
+        self.assertEqual(self.laser.file_state, 'complete')
+        self.assertEqual(self.th.trapq_append.call_count, 400)
+        self.assertEqual(self.pin.set_pwm.call_count, 2)
+        self.assertAlmostEqual(self.th.get_position()[0], 50.)
+        self.assertAlmostEqual(self.pin.set_pwm.call_args.args[0], 104.27)
+        self.printer.invoke_shutdown.assert_not_called()
+
+    def test_continuous_interrupted_lookahead(self):
+        self.laser.motion.continuous = True
+        self.run_file('M3 S300\nG1 X15\nG1 Z1')
+        self.assertEqual(self.laser.file_state, 'error')
+        self.printer.invoke_shutdown.assert_called_once()
+        self.assertFalse(self.laser.motion_armed)
+        self.pin.set_pwm.assert_not_called()
+
+    def test_continuous_invalid_first_target(self):
+        self.laser.motion.continuous = True
+        self.run_file('M3 S300\nG1 X300')
+        self.assertEqual(self.laser.file_state, 'error')
+        self.assertEqual(self.laser.motion.pending, 0)
+        self.printer.invoke_shutdown.assert_not_called()
+        self.pin.set_pwm.assert_not_called()
+
+    def test_continuous_dynamic_corner(self):
+        self.laser.motion.continuous = True
+        events = self.queued_events('M4 S600\nG1 X20 F1200\nG1 Y30')
+        corner = self.th.trapq_append.call_args.args
+        self.assertTrue(0. < corner[11] < 20.)
+        clock = round(corner[1] * 1.e6)
+        index = next(i for i, e in enumerate(events) if e[2] == clock)
+        self.assertTrue(0 < events[index-1][3] < 600)
+        self.assertTrue(0 < events[index][3] < 600)
+        self.assertEqual(events[-1][3], 0)
+        for prev, cur in zip(events, events[1:]):
+            self.assertTrue(0 < cur[2] - prev[2] <= 500000)
+
+    def test_continuous_pause_during_final_drain(self):
+        self.laser.motion.continuous = True
+        def interrupt(when):
+            if self.laser.motion.busy(self.reactor.monotonic()):
+                self.printer.send_event('pause_resume:pause')
+            return self.advance(when)
+        self.reactor.pause.side_effect = interrupt
+        self.run_file('M3 S500\nG1 X12\nG1 X14')
+        self.printer.invoke_shutdown.assert_called_once()
+        self.assertEqual(self.laser.state, 'fault')
+        self.assertEqual(self.laser.file_state, 'error')
+
+    def test_continuous_background_flush(self):
+        self.laser.motion.continuous = True
+        self.path.with_name('xy.gcode').write_text('M3 S500\n')
+        self.run_cmd('LASER_ARM MOTION=1\nSDCARD_PRINT_FILE FILENAME=xy.gcode')
+        self.laser.preview_line('M3 S500')
+        self.laser.preview_line('G1 X11')
+        self.th._flush_lookahead(is_runout=True)
+        self.assertTrue(self.laser.motion_armed)
+        self.assertEqual(self.pin.set_pwm.call_args.args[1], 0.)
+        self.laser.preview_line('G1 X12')
+        self.laser.finish_moves()
+        on, off, again, end = self.pin.set_pwm.call_args_list
+        self.assertGreater(again.args[0], off.args[0])
+        self.assertEqual(end.args[1], 0.)
+        self.printer.invoke_shutdown.assert_not_called()
+
+    def test_continuous_interlock_during_lazy_flush(self):
+        self.laser.motion.continuous = True
+        def interrupt(when):
+            if self.laser.motion.pending and self.laser.motion.duty:
+                self.laser._interlock_changed(when, False)
+            return self.advance(when)
+        self.reactor.pause.side_effect = interrupt
+        self.run_file('M3 S300\nG91\nF600\n' + 'G1 X1\n' * 80)
+        self.assertEqual(self.laser.file_state, 'error')
+        self.printer.invoke_shutdown.assert_called_once()
+        self.assertLess(self.th.trapq_append.call_count, 80)
+        self.assertFalse(self.laser.motion_armed)
+        self.assertEqual(self.laser.motion.pending, 0)
+
+    def test_continuous_preview_and_console_still_isolated(self):
+        self.laser.motion.continuous = True
+        self.run_file('M4 S500\nG1 X12\nG1 X14', 'LASER_ARM')
+        self.th.trapq_append.assert_not_called()
+        self.pin.set_pwm.assert_not_called()
+        self.run_cmd('LASER_ARM MOTION=1\nM3 S500\nG1 X12')
+        self.assertEqual(self.pin.set_pwm.call_count, 2)
+        self.assertFalse(self.laser.motion.streaming)

@@ -129,6 +129,7 @@ class ConditionalTest(unittest.TestCase):
         laser = cfg.getsection('laser')
         self.assertTrue(laser.getboolean('enable_pwm'))
         self.assertTrue(laser.getboolean('enable_motion_sync'))
+        self.assertTrue(laser.getboolean('continuous_motion'))
         self.assertEqual(cfg.getsection('machine_mode').get('mode'), 'laser')
         self.assertFalse(cfg.has_section('heater_fan hotend_fan'))
 
