@@ -1,6 +1,7 @@
 # Simulated laser output with optional interlock input. No output pin.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
+from . import laser_gcode
 
 class Laser:
     def __init__(self, config):
@@ -8,6 +9,11 @@ class Laser:
         if not config.has_section('machine_mode'):
             raise config.error("[laser] requires [machine_mode]")
         self.machine = printer.load_object(config, 'machine_mode')
+        self.gcode = gcode = printer.lookup_object('gcode')
+        self.program = laser_gcode.LaserProgram(config, gcode.error)
+        self.source = self.sd = None
+        self.file_state = 'idle'
+        self.move_end = 0.
         self.arm_timeout = config.getfloat('arm_timeout', 60.)
         if not 0. < self.arm_timeout < float('inf'):
             raise config.error("arm_timeout must be positive and finite")
@@ -33,12 +39,21 @@ class Laser:
         printer.register_event_handler('machine_mode:cancel_change',
                                        self._ready)
         printer.register_event_handler('gcode:command_error', self._error)
+        if self.machine.mode == 'laser':
+            for cmd in ('M3', 'M4', 'M5', 'M03', 'M04', 'M05'):
+                gcode.register_command(cmd, self._console)
+        if (self.machine.mode == 'laser'
+            and config.has_section('virtual_sdcard')):
+            self.sd = printer.load_object(config, 'virtual_sdcard')
+            self.sd.preview = self
+        else:
+            for event in ('virtual_sdcard:reset_file', 'virtual_sdcard:start'):
+                printer.register_event_handler(event, self._stop)
+        printer.register_event_handler('pause_resume:pause', self.pause_file)
+        printer.register_event_handler('pause_resume:cancel', self.cancel_file)
         for event in ('homing:homing_move_begin', 'toolhead:sync_print_time',
-                      'virtual_sdcard:reset_file', 'virtual_sdcard:start',
-                      'pause_resume:pause', 'pause_resume:cancel',
                       'machine_mode:focus', 'idle_timeout:idle'):
             printer.register_event_handler(event, self._stop)
-        gcode = printer.lookup_object('gcode')
         for cmd in ('LASER_SIMULATE', 'LASER_OFF', 'GET_LASER_STATUS',
                     'LASER_ARM', 'LASER_DISARM', 'GET_MACHINE_SAFETY',
                     'RESET_MACHINE_FAULT'):
@@ -48,6 +63,11 @@ class Laser:
         if self.machine.mode == 'laser' and self.state == 'disabled':
             self.state = 'idle'
     def _stop(self, *args):
+        if self.file_state == 'running':
+            self.file_state = 'cancelled'
+            self.sd.must_pause_work = True
+        self.source = None
+        self.move_end = 0.
         if self.state in ('armed', 'active'):
             self.arm_deadline = None
             self.power = 0.
@@ -56,11 +76,22 @@ class Laser:
     def _expire(self, eventtime):
         self._stop()
         return self.reactor.NEVER
+    def pause_file(self):
+        if self.file_state == 'running':
+            self.file_state = 'paused'
+        self._stop()
+    def cancel_file(self):
+        if self.file_state == 'paused':
+            self.file_state = 'cancelled'
+        self._stop()
     def _disable(self, *args):
         self._stop()
         if self.state != 'fault':
             self.state = 'disabled'
     def _set_fault(self, reason):
+        if self.file_state in ('running', 'paused'):
+            self.file_state = 'error'
+            self.sd.must_pause_work = True
         self._stop()
         self.fault = reason
         self.state = 'fault'
@@ -76,7 +107,7 @@ class Laser:
         self.interlock = 'closed' if closed else 'open'
         if not closed and self.state in ('armed', 'active'):
             self._set_fault('Interlock opened')
-    def _check_ready(self, gcmd, required):
+    def _check_ready(self, gcmd, required, allow_paused=False):
         if (self.state != required or self.machine.mode != 'laser'
             or self.machine.pending_mode is not None
             or self.printer.is_shutdown()):
@@ -84,10 +115,109 @@ class Laser:
                              % (required, self.state))
         if self.interlock in ('unknown', 'open'):
             raise gcmd.error("Laser interlock is %s" % self.interlock)
-        self.machine.check_idle(gcmd)
-    cmd_LASER_ARM_help = "Authorize one timed laser simulation"
+        self.machine.check_idle(gcmd, allow_paused)
+        if required == 'armed':
+            self._check_deadline(gcmd)
+    def _check_deadline(self, gcmd):
+        if self.reactor.monotonic() >= self.arm_deadline:
+            self._stop()
+            raise gcmd.error("Laser arming expired")
+    # Preview state is entirely separate from the physical G-code position.
+    def _begin(self, source, resume=False):
+        self._check_ready(self.gcode, 'armed', resume)
+        if not resume:
+            self.program.reset()
+        self.source = source
+        self.state = 'active'
+        self._refresh(0.)
+    def _refresh(self, duration):
+        now = self.reactor.monotonic()
+        self.move_end = now + duration if duration else 0.
+        # Only the file worker actually waits for the estimated move.
+        base = now + duration if self.source == 'file' else now
+        self.arm_deadline = base + self.arm_timeout
+        self.reactor.update_timer(self.timer, self.arm_deadline)
+    def _process(self, line):
+        self._check_deadline(self.gcode)
+        p = self.program
+        cmd = p.process(line)
+        if cmd is None:
+            return
+        duration = 0.
+        self.power = 0.
+        if cmd in ('G0', 'G1'):
+            duration = p.last_move['duration']
+            self.power = p.last_move['power']
+        elif p.mode == 'constant':
+            self.power = p.s / p.s_max
+        self._refresh(duration)
+        return cmd
+    def console_handler(self, gcmd, handler):
+        # Klipper tokenizes a standalone S word as a command (e.g. S250).
+        cmd = gcmd.get_command()
+        if (cmd[:1] in ('S', 'F')
+            and (len(cmd) == 1 or cmd[1] in '0123456789+-.')):
+            return self._console
+        if cmd in ('G0', 'G1', 'G00', 'G01'):
+            raw = gcmd.get_commandline().split(';', 1)[0].upper()
+            if 'S' in raw or self.source or self.state == 'armed':
+                return self._console
+        if self.source or self.state == 'armed':
+            if cmd in laser_gcode.PARAMS and cmd not in ('M3', 'M4', 'M5'):
+                return self._console
+            if (cmd[:1] in ('G', 'M') and cmd[1:2].isdigit()
+                and cmd not in ('G28', 'M3', 'M4', 'M5', 'M03', 'M04',
+                                'M05', 'M18', 'M20', 'M21', 'M23', 'M24',
+                                'M25', 'M26', 'M27', 'M84', 'M104', 'M105',
+                                'M107', 'M110', 'M112', 'M114', 'M115',
+                                'M140')):
+                raise gcmd.error("Unsupported laser command %s" % cmd)
+        return handler
+    def _console(self, gcmd):
+        if gcmd.get_command() in ('M5', 'M05'):
+            self._stop()
+            laser_gcode.parse_line(gcmd.get_commandline(), gcmd.error)
+            return
+        if self.source != 'console':
+            self._begin('console')
+        self._process(gcmd.get_commandline())
+        if self.program.ended:
+            self._stop()
+    # Virtual SD owns file selection, progress and pause/cancel handling.
+    def reset_file(self, starting):
+        if not starting or self.state != 'armed':
+            self.cancel_file()
+        self.file_state = 'idle'
+    def start_file(self):
+        if self.sd.current_file is None:
+            raise self.gcode.error("No laser preview file selected")
+        resume = self.file_state == 'paused'
+        if self.sd.file_position and not resume:
+            raise self.gcode.error("Start a new laser preview from byte zero")
+        self._begin('file', resume)
+        self.file_state = 'running'
+    def preview_line(self, line):
+        if self.source != 'file':
+            raise self.gcode.error("Laser preview interrupted")
+        try:
+            self._process(line)
+        except self.gcode.error as e:
+            self._set_fault(str(e))
+            raise
+        # Yield during a simulated move. No motion or PWM is queued.
+        now = self.reactor.monotonic()
+        while now < self.move_end and not self.sd.must_pause_work:
+            now = self.reactor.pause(min(self.move_end, now + .05))
+    def end_file(self):
+        if self.file_state == 'running':
+            if self.sd.current_file is not None:
+                self._set_fault("Laser preview interrupted")
+                return
+            self.file_state = 'complete'
+            self._stop()
+    cmd_LASER_ARM_help = "Authorize one laser simulation or preview"
     def cmd_LASER_ARM(self, gcmd):
-        self._check_ready(gcmd, 'idle')
+        self._check_ready(gcmd, 'idle', self.file_state == 'paused')
         self.arm_deadline = self.reactor.monotonic() + self.arm_timeout
         self.reactor.update_timer(self.timer, self.arm_deadline)
         self.state = 'armed'
@@ -108,7 +238,22 @@ class Laser:
                           % (self.machine.mode, self.state, self.interlock,
                              self.arm_timeout, self.fault or 'none'))
     def get_status(self, eventtime):
-        return {'state': self.state, 'simulated_power': self.power,
+        p = self.program
+        moving = bool(self.source and eventtime < self.move_end)
+        speed = p.current_speed(self.move_end - eventtime) if moving else 0.
+        requested = p.s / p.s_max if self.source else 0.
+        power = self.power
+        if self.source and p.mode == 'dynamic':
+            power = (requested * (speed / (p.feed / 60.))
+                     if moving and p.last_move['command'] == 'G1' else 0.)
+        return {'state': self.state, 'simulated_power': power,
+                'source': self.source, 'file_state': self.file_state,
+                'power_mode': p.mode if self.source else 'off',
+                's_value': p.s if self.source else 0., 's_max': p.s_max,
+                'requested_power': requested, 'preview_speed': speed,
+                'moving': moving, 'preview_position': p.position,
+                'move_count': p.moves, 'preview_duration': p.duration,
+                'last_move': p.last_move,
                 'armed': self.state in ('armed', 'active'),
                 'arm_timeout': self.arm_timeout, 'interlock': self.interlock,
                 'simulation': True, 'fault': self.fault}
@@ -120,13 +265,9 @@ class Laser:
         # Positive comparisons also reject NaN.
         if not 0. < power <= 1. or not 0. < duration <= 10.:
             raise gcmd.error("Expected 0 < POWER <= 1 and 0 < DURATION <= 10")
-        # The reactor may still be processing commands when the timer is due.
-        now = self.reactor.monotonic()
-        if now >= self.arm_deadline:
-            self._stop()
-            raise gcmd.error("Laser arming expired")
         self.arm_deadline = None
-        self.reactor.update_timer(self.timer, now + duration)
+        self.reactor.update_timer(self.timer,
+                                  self.reactor.monotonic() + duration)
         self.power = power
         self.state = 'active'
         self.cmd_GET_LASER_STATUS(gcmd)
@@ -135,8 +276,13 @@ class Laser:
         self._stop()
     cmd_GET_LASER_STATUS_help = "Report simulated laser output and faults"
     def cmd_GET_LASER_STATUS(self, gcmd):
-        gcmd.respond_info("simulation=true state=%s simulated_power=%g fault=%s"
-                          % (self.state, self.power, self.fault or 'none'))
+        status = self.get_status(self.reactor.monotonic())
+        gcmd.respond_info("simulation=true state=%(state)s"
+                          " simulated_power=%(simulated_power)g"
+                          " power_mode=%(power_mode)s S=%(s_value)g"
+                          " moving=%(moving)s file_state=%(file_state)s"
+                          " moves=%(move_count)d seconds=%(preview_duration)g"
+                          " fault=%(fault)s" % status)
 
 def load_config(config):
     return Laser(config)

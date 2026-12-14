@@ -20,6 +20,7 @@ class VirtualSD:
         sd = config.get('path')
         self.sdcard_dirname = os.path.normpath(os.path.expanduser(sd))
         self.current_file = None
+        self.preview = None
         self.file_position = self.file_size = 0
         # Print Stat Tracking
         self.print_stats = self.printer.load_object(config, 'print_stats')
@@ -123,18 +124,27 @@ class VirtualSD:
     def do_pause(self):
         if self.work_timer is not None:
             self.must_pause_work = True
+            if self.preview is not None:
+                self.preview.pause_file()
             while self.work_timer is not None and not self.cmd_from_sd:
                 self.reactor.pause(self.reactor.monotonic() + .001)
     def do_resume(self):
         if self.work_timer is not None:
             raise self.gcode.error("SD busy")
         self.printer.send_event('virtual_sdcard:start')
+        if self.preview is not None:
+            self.preview.start_file()
         self.must_pause_work = False
         self.work_timer = self.reactor.register_timer(
             self.work_handler, self.reactor.NOW)
     def do_cancel(self):
+        if self.preview is not None:
+            self.preview.cancel_file()
         if self.current_file is not None:
             self.do_pause()
+        self._clear_file()
+    def _clear_file(self):
+        if self.current_file is not None:
             self.current_file.close()
             self.current_file = None
             self.print_stats.note_cancel()
@@ -142,13 +152,15 @@ class VirtualSD:
     # G-Code commands
     def cmd_error(self, gcmd):
         raise gcmd.error("SD write not supported")
-    def _reset_file(self):
+    def _reset_file(self, starting=False):
         if self.current_file is not None:
             self.do_pause()
             self.current_file.close()
             self.current_file = None
         self.file_position = self.file_size = 0
         self.print_stats.reset()
+        if self.preview is not None:
+            self.preview.reset_file(starting)
         self.printer.send_event("virtual_sdcard:reset_file")
     cmd_SDCARD_RESET_FILE_help = "Clears a loaded SD File. Stops the print "\
         "if necessary"
@@ -162,7 +174,7 @@ class VirtualSD:
     def cmd_SDCARD_PRINT_FILE(self, gcmd):
         if self.work_timer is not None:
             raise gcmd.error("SD busy")
-        self._reset_file()
+        self._reset_file(starting=True)
         filename = gcmd.get("FILENAME")
         if filename[0] == '/':
             filename = filename[1:]
@@ -220,6 +232,8 @@ class VirtualSD:
         self.do_pause()
     def cmd_M26(self, gcmd):
         # Set SD position
+        if self.preview is not None:
+            raise gcmd.error("Cannot seek within a laser preview")
         if self.work_timer is not None:
             raise gcmd.error("SD busy")
         pos = gcmd.get_int('S', minval=0)
@@ -246,6 +260,8 @@ class VirtualSD:
         except:
             logging.exception("virtual_sdcard seek")
             self.work_timer = None
+            if self.preview is not None:
+                self.preview.end_file()
             return self.reactor.NEVER
         self.print_stats.note_start()
         gcode_mutex = self.gcode.get_mutex()
@@ -260,6 +276,11 @@ class VirtualSD:
                 except:
                     logging.exception("virtual_sdcard read")
                     break
+                if not data and partial_input and self.preview is not None:
+                    # Preview the final line even without a newline.
+                    lines = [partial_input]
+                    partial_input = ""
+                    continue
                 if not data:
                     # End of file
                     self.current_file.close()
@@ -278,17 +299,26 @@ class VirtualSD:
                 self.reactor.pause(self.reactor.monotonic() + 0.050)
                 continue
             # Dispatch command
-            self.cmd_from_sd = True
+            self.cmd_from_sd = self.preview is None
             line = lines.pop()
             if sys.version_info.major >= 3:
                 next_file_position = self.file_position + len(line.encode()) + 1
             else:
                 next_file_position = self.file_position + len(line) + 1
+            if self.preview is not None:
+                next_file_position = min(next_file_position, self.file_size)
             self.next_file_position = next_file_position
             try:
-                self.gcode.run_script(line)
+                if self.preview is None:
+                    self.gcode.run_script(line)
+                else:
+                    self.preview.preview_line(line)
             except self.gcode.error as e:
                 error_message = str(e)
+                if self.preview is not None:
+                    self.gcode.respond_info("Preview error at byte %d: %s"
+                                            % (self.file_position, e))
+                    break
                 try:
                     self.gcode.run_script(self.on_error_gcode.render())
                 except:
@@ -312,6 +342,13 @@ class VirtualSD:
         logging.info("Exiting SD card print (position %d)", self.file_position)
         self.work_timer = None
         self.cmd_from_sd = False
+        if self.preview is not None:
+            self.preview.end_file()
+            if self.preview.file_state == 'error':
+                error_message = self.preview.fault
+            elif self.preview.file_state == 'cancelled':
+                self._clear_file()
+                return self.reactor.NEVER
         if error_message is not None:
             self.print_stats.note_error(error_message)
         elif self.current_file is not None:

@@ -109,6 +109,7 @@ class GCodeDispatch:
         # Command handling
         self.is_printer_ready = False
         self.machine_mode = None
+        self.laser = None
         self.mutex = printer.get_reactor().mutex()
         self.output_callbacks = []
         self.base_gcode_handlers = self.gcode_handlers = {}
@@ -195,6 +196,8 @@ class GCodeDispatch:
         self._respond_state("Disconnect")
     def _handle_ready(self):
         self.machine_mode = self.printer.lookup_object('machine_mode', None)
+        if self.machine_mode and self.machine_mode.mode == 'laser':
+            self.laser = self.printer.lookup_object('laser', None)
         self.is_printer_ready = True
         self.gcode_handlers = self.ready_gcode_handlers
         self._build_status_commands()
@@ -224,6 +227,8 @@ class GCodeDispatch:
             try:
                 if self.machine_mode and self.machine_mode.pending_mode:
                     self.machine_mode.check_pending_command(gcmd)
+                if self.laser and self.is_printer_ready:
+                    handler = self.laser.console_handler(gcmd, handler)
                 handler(gcmd)
             except self.error as e:
                 self._respond_error(str(e))

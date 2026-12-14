@@ -311,8 +311,22 @@ fields in the `laser` object, accessible in macros as `printer.laser`.
 - `armed` is true while awaiting a simulation or running one.
 - `arm_timeout` is the configured arming window in seconds.
 - `interlock` is `unconfigured`, `unknown`, `open`, or `closed`.
-- `simulated_power` is the requested fraction from 0 to 1. It is zero
+- `simulated_power` is the estimated output fraction from 0 to 1. It is zero
   outside the active state and does not measure physical output.
+- `source` is `console` or `file` during a G-code preview, otherwise
+  `None`. Timed simulations have no G-code source.
+- `file_state` is `idle`, `running`, `paused`, `cancelled`, `complete`
+  or `error`. Use `virtual_sdcard.progress` for the fraction read.
+- `power_mode` is `off`, `constant` (M3) or `dynamic` (M4). `s_value` is
+  the active S setting. `s_max` is the configured scale and `requested_power`
+  is the S setting divided by that scale.
+- `moving` and `preview_speed` report estimated motion and speed in mm/s.
+  `preview_position` is the latest virtual XY endpoint in mm.
+- `move_count` counts nonzero preview moves. `preview_duration` is the
+  accumulated estimated duration in seconds, including the current move.
+- `last_move` is `None` before the first move, then a dictionary containing
+  `command`, `position`, `duration`, mean `speed`, mean `power` and `mode`.
+  Move history stays available until the next preview starts.
 - `simulation` is always true in this implementation.
 - `fault` is the latched fault description or `None`.
 

@@ -11,7 +11,11 @@ behavior. [Laser mode](docs/Config_Reference.md#machine_mode) restricts
 heating, extrusion, and Z homing. Z movement is disabled by default.
 Cartesian and CoreXY machines can opt into bounded manual focus
 adjustments. The optional [laser simulator](docs/Config_Reference.md#laser)
-requires arming before each timed simulation. The Ender profile reserves
+supports timed simulations and [G-code previews](docs/G-Codes.md#laser)
+with M3, M4, M5 and S. Arm before each run. In laser mode with
+`[laser]`, virtual SD files run as previews with simulated XY motion.
+Normal disarmed console moves can still move the machine.
+The Ender profile reserves
 the shared hotend fan pin PC0 in laser mode. Keep the laser
 disconnected when testing the Ender 3 S1 Pro configuration.
 
