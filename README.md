@@ -14,9 +14,12 @@ adjustments. The optional [laser simulator](docs/Config_Reference.md#laser)
 reports timed output states without controlling hardware. Keep the laser
 disconnected when testing the Ender 3 S1 Pro configuration.
 
-To switch modes from Mainsail, follow the
+To prepare a toolhead change from Mainsail, follow the
 [setup instructions](docs/Config_Reference.md#machine_mode) and install
 the optional [dashboard macros](config/sample-machine-mode.cfg).
+The mode buttons [save the next startup mode](docs/G-Codes.md#set_machine_mode)
+and leave Klipper running for cooldown. Power off before exchanging tools.
+Use `CANCEL_MODE_CHANGE` to cancel before the swap.
 The [Ender 3 S1 Pro example](config/ender3-s1-pro-modes/printer.cfg)
 uses [conditional includes](docs/Config_Reference.md#include_if) to load
 the Sprite and CR Touch settings only in printer mode.

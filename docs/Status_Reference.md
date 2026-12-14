@@ -359,14 +359,18 @@ The following information is available in the
 [machine_mode](Config_Reference.md#machine_mode) object, when configured:
 - `mode`: The startup mode, either `printer` or `laser`. This reports
   the active command restrictions, independent of laser output state.
+- `pending_mode`: The requested mode for the next Klipper startup, or
+  `None` when no tool change is pending.
+- `tool_change_pending`: True while a saved mode change awaits a restart
+  or cancellation. It does not indicate which tool is physically attached.
 - `laser_z_mode`: The configured laser Z policy, `disabled` or `relative`.
   It only applies in laser mode.
 - `laser_z_offset`: Signed sum of commanded focus adjustments in mm
   since startup. The physical Z position remains unknown.
 
 For example, a macro can read `printer.machine_mode.mode`.
-[SET_MACHINE_MODE](G-Codes.md#set_machine_mode) restarts Klipper.
-Read the new mode after reconnecting.
+[SET_MACHINE_MODE](G-Codes.md#set_machine_mode) leaves `mode` unchanged
+until Klipper restarts. After startup, `pending_mode` returns to `None`.
 
 ## manual_probe
 

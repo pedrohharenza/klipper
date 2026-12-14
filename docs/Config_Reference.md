@@ -81,7 +81,7 @@ pins such as "extra_mcu:ar9" may then be used elsewhere in the config
 Optional startup mode selection. When this section is absent, existing
 printer behavior is unchanged and no `machine_mode` status object is
 created. [SET_MACHINE_MODE](G-Codes.md#set_machine_mode) saves a new
-selection and restarts Klipper. Keep `mode` in the main `printer.cfg`
+selection for the next startup. Keep `mode` in the main `printer.cfg`
 file. An explicit `mode` in an included file conflicts with `SAVE_CONFIG`.
 
 In `laser` mode, Klipper rejects nonzero targets for all heaters,
@@ -136,10 +136,13 @@ laser_z_mode: disabled
 [include sample-machine-mode.cfg]
 ```
 
-Save and restart. Use `PRINTER_MODE` and `LASER_MODE` in the Macros panel
-to switch. Each change restarts Klipper, so home again before moving.
-`MACHINE_MODE_STATUS` reports the active mode in the console. The standard
-dashboard controls remain visible. After reconnecting, the four focus
+Save and restart once to install the macros. Between jobs, use
+`PRINTER_MODE` or `LASER_MODE` in the Macros panel to prepare the next
+startup. `MACHINE_MODE_STATUS` reports the active and pending modes in
+the console. To keep the current tool, select `CANCEL_MODE_CHANGE`
+before changing the hardware. Follow the
+[tool change sequence](G-Codes.md#set_machine_mode) for the swap.
+The standard dashboard controls remain visible. After reconnecting, the four focus
 buttons appear only in laser mode with `laser_z_mode: relative`. Update
 the sample file on the printer if you installed an earlier version.
 `FOCUS_UP` and `FOCUS_DOWN`
@@ -2236,7 +2239,7 @@ limits, and calibration to your machine. Merge existing Mainsail settings
 without duplicating `[pause_resume]`. The printer profile expects the
 Sprite and CR Touch. The laser profile keeps XYZ steppers, homes only XY,
 and loads the [simulator](#laser) without configuring the shared fan pin.
-Keep the laser disconnected. Mode changes restart Klipper immediately.
+Keep the laser disconnected. Any Klipper restart loads the saved mode.
 Power off before changing toolhead wiring and ensure the selected profile
 matches the attached hardware before starting a job.
 

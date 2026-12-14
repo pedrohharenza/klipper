@@ -1008,20 +1008,42 @@ QUERY_ENDSTOPS and QUERY_PROBE for load cell probes.
 #### GET_MACHINE_MODE
 
 `GET_MACHINE_MODE` reports the active [machine mode](Config_Reference.md#machine_mode),
-laser Z policy, signed focus offset, speed and travel limit.
+pending mode, tool change status, laser Z policy, signed focus offset,
+speed and travel limit.
 
 #### SET_MACHINE_MODE
 
-`SET_MACHINE_MODE MODE=printer` or `SET_MACHINE_MODE MODE=laser` saves
-the mode using Klipper's `SAVE_CONFIG` mechanism and restarts Klipper.
-The restart turns off heaters and clears homing and focus state. After
-reconnecting, confirm the mode with `GET_MACHINE_MODE` and home again.
-Selecting the current mode only reports its settings.
+`SET_MACHINE_MODE MODE=printer` or `SET_MACHINE_MODE MODE=laser` prepares
+a toolhead change. Klipper clears heater targets, stops the part cooling
+fan and laser simulation, disables motors, and saves the next mode in
+the configuration's autosave block. Automatic heater fans can keep
+running during cooldown. Klipper keeps the current profile loaded.
+
+1. Request the new mode between jobs. Check `GET_MACHINE_MODE` for the
+   pending selection. Selecting the current mode or repeating a pending
+   request only reports status.
+2. Wait for the hotend to cool. Power off before changing wiring.
+   The laser profile is simulation only. Keep the laser disconnected.
+3. Start Klipper with the matching hardware attached. Any Klipper restart,
+   including a manual restart or service restart, loads the saved mode.
+   There is no sensor to verify the swap.
+4. Confirm the active mode with `GET_MACHINE_MODE` and home again.
+
+While a change is pending, Klipper rejects ordinary job, movement, heating,
+focus and configuration-save commands. Status queries, emergency stop,
+shutdown of tools, cancellation and explicit restarts remain available.
 
 Switch only between jobs. Klipper rejects changes during detected active
 or paused jobs, pending motion, or pending calibration saves. Resolve
 pending changes separately before switching. A host streaming commands
 without reporting job state may appear idle between moves.
+
+#### CANCEL_TOOL_CHANGE
+
+Use `CANCEL_TOOL_CHANGE` before removing the current tool to restore the
+active profile as the startup choice. This releases the command lock
+without restoring heat, motor enables or previous homing. Home again
+before moving. A failed cancellation leaves the request pending.
 
 #### LASER_FOCUS
 
