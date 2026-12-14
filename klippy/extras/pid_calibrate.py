@@ -4,7 +4,7 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import math, logging
-from . import heaters
+from . import heaters, machine_mode
 
 class PIDCalibrate:
     def __init__(self, config):
@@ -22,6 +22,7 @@ class PIDCalibrate:
                                        desc=self.cmd_PID_CALIBRATE_help)
     cmd_PID_CALIBRATE_help = "Run PID calibration test"
     def cmd_PID_CALIBRATE(self, gcmd):
+        machine_mode.require(self.printer, 'Heating')
         heater_name = gcmd.get('HEATER')
         target = gcmd.get_float('TARGET')
         write_file = gcmd.get_int('WRITE_FILE', 0)

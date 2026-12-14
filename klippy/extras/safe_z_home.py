@@ -3,7 +3,7 @@
 # Copyright (C) 2019 Florian Heilmann <Florian.Heilmann@gmx.net>
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-from . import manual_probe
+from . import manual_probe, machine_mode
 
 class SafeZHoming:
     def __init__(self, config):
@@ -28,6 +28,8 @@ class SafeZHoming:
                                +" be used simultaneously")
 
     def cmd_G28(self, gcmd):
+        if not machine_mode.allows(self.printer, 'Z homing'):
+            return self.prev_G28(gcmd)
         toolhead = self.printer.lookup_object('toolhead')
 
         # Perform Z Hop if necessary

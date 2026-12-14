@@ -4,6 +4,7 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import logging
+from . import machine_mode
 
 class GCodeMove:
     def __init__(self, config):
@@ -134,6 +135,8 @@ class GCodeMove:
     def cmd_G1(self, gcmd):
         # Move
         params = gcmd.get_command_parameters()
+        if 'E' in params:
+            machine_mode.require(self.printer, 'Extrusion')
         try:
             for axis, pos in self.axis_map.items():
                 if axis in params:

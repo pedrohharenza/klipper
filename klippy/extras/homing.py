@@ -4,6 +4,7 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import logging, math
+from . import machine_mode
 
 HOMING_START_DELAY = 0.001
 ENDSTOP_SAMPLE_TIME = .000015
@@ -169,6 +170,9 @@ class Homing:
         self.trigger_mcu_pos = {}
         self.adjust_pos = {}
     def set_axes(self, axes):
+        # Some kinematics expand an XY request to include Z.
+        if 2 in axes:
+            machine_mode.require(self.printer, 'Z homing')
         self.changed_axes = axes
     def get_axes(self):
         return self.changed_axes
@@ -342,7 +346,9 @@ class PrinterHoming:
             if gcmd.get(axis, None) is not None:
                 axes.append(pos)
         if not axes:
-            axes = [0, 1, 2]
+            axes = [0, 1]
+            if machine_mode.allows(self.printer, 'Z homing'):
+                axes.append(2)
         homing_state = Homing(self.printer)
         homing_state.set_axes(axes)
         kin = self.printer.lookup_object('toolhead').get_kinematics()

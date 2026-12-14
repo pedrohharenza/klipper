@@ -38,6 +38,11 @@ Klipper supports the following standard G-Code commands:
 - Get current position: `M114`
 - Get firmware version: `M115`
 
+In [laser mode](Config_Reference.md#machine_mode), `G28` homes X and Y
+only. Use `G28 X` or `G28 Y` for a single axis. Requests containing Z,
+moves containing E, and nonzero heater targets are rejected. Heater-off
+commands such as `M104 S0`, `M140 S0`, and `TURN_OFF_HEATERS` still work.
+
 For further details on the above commands see the
 [RepRap G-Code documentation](http://reprap.org/wiki/G-code).
 
@@ -967,6 +972,21 @@ QUERY_ENDSTOPS and QUERY_PROBE for load cell probes.
 - `TAPS`: the number of taps the tool expects
 - `TIMEOOUT`: the time, in seconds, that the tool waits for each tab before
   aborting.
+
+### [machine_mode]
+
+#### LASER_FOCUS
+
+`LASER_FOCUS Z=<distance>` moves Z by a signed distance in millimeters.
+This command is available with [machine_mode](Config_Reference.md#machine_mode)
+set to `laser` and `laser_z_mode` set to `relative`. It leaves Z unhomed
+and works independently of `G90`, `G91`, and the current feed rate.
+
+For example, `LASER_FOCUS Z=0.2` moves 0.2 mm in the positive Z
+direction. `LASER_FOCUS Z=-0.2` reverses that adjustment. Each command
+waits for its move to finish. The command rejects adjustments during
+active virtual SD jobs, while motion is pending, or outside the configured
+travel window. Ordinary `G0` and `G1` moves cannot adjust focus.
 
 ### [manual_probe]
 
