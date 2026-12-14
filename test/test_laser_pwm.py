@@ -44,11 +44,14 @@ class PWMTest(ModeFixture):
             resolver.update_command('config_digital_out pin=PC0')
 
     def test_default_and_printer(self):
+        with self.assertRaisesRegex(gcode.CommandError, 'motion sync'):
+            self.run_cmd('LASER_ARM MOTION=1')
         self.configure(self.data.replace('enable_pwm: True', ''))
         self.mcu.setup_pin.assert_not_called()
         with self.assertRaisesRegex(gcode.CommandError, 'disabled'):
             self.run_cmd('LASER_ARM PWM=1')
-        self.configure(self.data.replace('mode: laser', 'mode: printer'))
+        self.configure(self.data.replace('mode: laser', 'mode: printer')
+                       + 'enable_motion_sync: True\n')
         self.mcu.setup_pin.assert_not_called()
         self.assertNotIn('M3', self.gc.ready_gcode_handlers)
         self.objects['pins'].setup_pin('pwm', 'PC0')

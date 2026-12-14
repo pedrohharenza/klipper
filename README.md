@@ -13,13 +13,15 @@ Cartesian and CoreXY machines can opt into bounded manual focus
 adjustments. The optional [laser simulator](docs/Config_Reference.md#laser)
 supports timed simulations and [G-code previews](docs/G-Codes.md#laser)
 with M3, M4, M5 and S. Arm before each run. In laser mode with
-`[laser]`, virtual SD files run as previews with simulated XY motion.
+`[laser]`, virtual SD files default to previews with simulated XY motion.
 Normal disarmed console moves can still move the machine.
 The Ender profile reserves the shared hotend fan pin PC0 in laser mode.
 An optional [PWM test](docs/G-Codes.md#laser_arm) can drive the pin
 for a short stationary measurement. It is disabled by default.
-Keep the laser disconnected. Engraving and synchronized output are
-still pending.
+An experimental [motion test](docs/G-Codes.md#synchronized-laser-motion)
+can synchronize constant M3 power with real G1 moves, one segment at
+a time. It requires separate configuration and explicit motion arming.
+Keep the laser disconnected until hardware validation is complete.
 
 To prepare a toolhead change from Mainsail, follow the
 [setup instructions](docs/Config_Reference.md#machine_mode) and install

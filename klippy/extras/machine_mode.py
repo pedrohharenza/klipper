@@ -66,7 +66,7 @@ class MachineMode:
             self._check_kinematics(config.error)
             gcode.register_command('LASER_FOCUS', self.cmd_LASER_FOCUS,
                                    desc=self.cmd_LASER_FOCUS_help)
-    def setup_laser_pwm(self, config):
+    def setup_laser_pwm(self, config, queued=False):
         if self.mode != 'laser' or not self.shared:
             raise config.error("Laser PWM requires laser mode and"
                                " shared_fan_pin")
@@ -75,7 +75,12 @@ class MachineMode:
         resolver = pins.get_pin_resolver(pin['chip_name'])
         # Only the PWM configuration may use this physical pin, even
         # with duplicate_pin_override or an alias in another section.
-        output = pins.setup_pin('pwm', self.shared)
+        if queued:
+            from . import pwm_tool
+            output = pwm_tool.MCU_queued_pwm(config,
+                                             pins.lookup_pin(self.shared))
+        else:
+            output = pins.setup_pin('pwm', self.shared)
         resolver.allow_one_assignment(pin['pin'], self.reservation)
         return output
     def focus_enabled(self):

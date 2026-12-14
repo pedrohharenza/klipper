@@ -122,6 +122,16 @@ class ConditionalTest(unittest.TestCase):
                          'PC0')
         self.assertFalse(cfg.has_section('heater_fan hotend_fan'))
 
+    def test_motion_fixture(self):
+        path = ROOT / 'test/klippy/laser_motion.cfg'
+        self.printer.get_start_args.return_value = {'config_file': str(path)}
+        cfg = self.read()
+        laser = cfg.getsection('laser')
+        self.assertTrue(laser.getboolean('enable_pwm'))
+        self.assertTrue(laser.getboolean('enable_motion_sync'))
+        self.assertEqual(cfg.getsection('machine_mode').get('mode'), 'laser')
+        self.assertFalse(cfg.has_section('heater_fan hotend_fan'))
+
     def test_conflict_fixture_rejects_fan_pin(self):
         # SHOULD_FAIL in the native runner accepts any startup failure.
         # Check that the fixture parses and exercises the intended conflict.

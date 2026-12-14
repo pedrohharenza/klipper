@@ -1,14 +1,14 @@
-# Laser simulation and opt-in, stationary PWM testing
+# Laser simulation, stationary PWM testing and synchronized XY motion
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-from . import laser_gcode
+from . import laser_gcode, laser_motion
 
 PWM_DURATION = .250
 PWM_WATCHDOG = .500
 
 class LaserPWM:
-    def __init__(self, config, machine, cycle):
-        self.pin = machine.setup_laser_pwm(config)
+    def __init__(self, config, machine, cycle, queued):
+        self.pin = machine.setup_laser_pwm(config, queued)
         self.pin.setup_cycle_time(cycle)
         self.pin.setup_start_value(0., 0.)
         self.pin.setup_max_duration(PWM_WATCHDOG)
@@ -46,12 +46,22 @@ class Laser:
         self.reactor = printer.get_reactor()
         self.pwm = None
         self.pwm_armed = False
+        self.motion = None
+        self.motion_armed = False
         cycle = config.getfloat('pwm_cycle_time', .001)
         if not .001 <= cycle <= .025:
             raise config.error("Expected 0.001 <= pwm_cycle_time <= 0.025")
-        if (config.getboolean('enable_pwm', False)
-            and self.machine.mode == 'laser'):
-            self.pwm = LaserPWM(config, self.machine, cycle)
+        enabled = config.getboolean('enable_pwm', False)
+        sync = config.getboolean('enable_motion_sync', False)
+        if sync and not enabled:
+            raise config.error("enable_motion_sync requires enable_pwm")
+        if enabled and self.machine.mode == 'laser':
+            self.pwm = LaserPWM(config, self.machine, cycle, sync)
+            if sync:
+                if self.machine.kin not in ('cartesian', 'corexy'):
+                    raise config.error("Laser motion requires cartesian"
+                                       " or corexy kinematics")
+                self.motion = laser_motion.LaserMotion(self)
         self.timer = self.reactor.register_timer(self._expire)
         self.state = 'disabled'
         self.power = 0.
@@ -77,7 +87,8 @@ class Laser:
                 printer.register_event_handler(event, self._stop)
         printer.register_event_handler('pause_resume:pause', self.pause_file)
         printer.register_event_handler('pause_resume:cancel', self.cancel_file)
-        for event in ('homing:homing_move_begin', 'toolhead:sync_print_time',
+        printer.register_event_handler('toolhead:sync_print_time', self._sync)
+        for event in ('homing:homing_move_begin',
                       'machine_mode:focus', 'idle_timeout:idle'):
             printer.register_event_handler(event, self._stop)
         for cmd in ('LASER_SIMULATE', 'LASER_OFF', 'GET_LASER_STATUS',
@@ -88,7 +99,13 @@ class Laser:
     def _ready(self):
         if self.machine.mode == 'laser' and self.state == 'disabled':
             self.state = 'idle'
+    def _sync(self, *args):
+        if not (self.motion_armed and self.motion.planning):
+            self._stop()
     def _stop(self, *args):
+        if self.motion_armed:
+            self.motion_armed = False
+            self.motion.stop()
         self.pwm_armed = False
         if self.pwm and self.pwm.duty:
             # MCU shutdown already forces the configured default.
@@ -114,7 +131,7 @@ class Laser:
         self._stop()
         return self.reactor.NEVER
     def pause_file(self):
-        if self.file_state == 'running':
+        if self.file_state == 'running' and not self.motion_armed:
             self.file_state = 'paused'
         self._stop()
     def cancel_file(self):
@@ -159,7 +176,7 @@ class Laser:
         if self.reactor.monotonic() >= self.arm_deadline:
             self._stop()
             raise gcmd.error("Laser arming expired")
-    # Preview state is entirely separate from the physical G-code position.
+    # Preview coordinates stay independent of the physical G-code position.
     def _begin(self, source, resume=False):
         if self.pwm_armed:
             self._stop()
@@ -167,6 +184,8 @@ class Laser:
         self._check_ready(self.gcode, 'armed', resume)
         if not resume:
             self.program.reset()
+            if self.motion_armed:
+                self.motion.begin()
         self.source = source
         self.state = 'active'
         self._refresh(0.)
@@ -185,6 +204,13 @@ class Laser:
             return
         duration = 0.
         self.power = 0.
+        if self.motion_armed:
+            self.motion.process(cmd)
+            now = self.reactor.monotonic()
+            delay = max(0., self.motion.end - self.motion.clock(now))
+            self.arm_deadline = now + delay + self.arm_timeout
+            self.reactor.update_timer(self.timer, self.arm_deadline)
+            return cmd
         if cmd in ('G0', 'G1'):
             duration = p.last_move['duration']
             self.power = p.last_move['power']
@@ -195,6 +221,24 @@ class Laser:
     def console_handler(self, gcmd, handler):
         # Klipper tokenizes a standalone S word as a command (e.g. S250).
         cmd = gcmd.get_command()
+        if self.motion_armed:
+            if cmd in ('PAUSE', 'M25', 'CANCEL_PRINT'):
+                # Stop even if pause_resume is absent or a macro replaces it.
+                self._stop()
+                return handler
+            if cmd in ('', 'M5', 'M05', 'LASER_OFF', 'LASER_DISARM',
+                       'DISARM_LASER', 'GET_MACHINE_SAFETY', 'SAFETY_STATUS',
+                       'GET_LASER_STATUS', 'GET_MACHINE_MODE', 'STATUS',
+                       'M105', 'M112', 'M114', 'M27',
+                       'RESTART', 'FIRMWARE_RESTART'):
+                return handler
+            if self.source is None and cmd in ('SDCARD_PRINT_FILE', 'M24'):
+                return handler
+            if self.source == 'file':
+                raise gcmd.error("Laser motion file in progress")
+            if self.motion.busy(self.reactor.monotonic()):
+                raise gcmd.error("Wait for laser move to finish")
+            return self._console
         if self.pwm_armed:
             if cmd in ('M3', 'M03'):
                 return self._pwm_test
@@ -254,10 +298,10 @@ class Laser:
         self.file_state = 'idle'
     def start_file(self):
         if self.sd.current_file is None:
-            raise self.gcode.error("No laser preview file selected")
+            raise self.gcode.error("No laser file selected")
         resume = self.file_state == 'paused'
         if self.sd.file_position and not resume:
-            raise self.gcode.error("Start a new laser preview from byte zero")
+            raise self.gcode.error("Start a new laser file from byte zero")
         self._begin('file', resume)
         self.file_state = 'running'
     def preview_line(self, line):
@@ -268,6 +312,11 @@ class Laser:
         except self.gcode.error as e:
             self._set_fault(str(e))
             raise
+        if self.motion_armed:
+            now = self.reactor.monotonic()
+            while self.motion.busy(now) and not self.sd.must_pause_work:
+                now = self.reactor.pause(now + .025)
+            return
         # Yield during a simulated move. No motion or PWM is queued.
         now = self.reactor.monotonic()
         while now < self.move_end and not self.sd.must_pause_work:
@@ -279,12 +328,21 @@ class Laser:
                 return
             self.file_state = 'complete'
             self._stop()
-    cmd_LASER_ARM_help = "Authorize one preview, simulation or PWM test"
+    cmd_LASER_ARM_help = "Authorize simulation, a PWM test or laser motion"
     def cmd_LASER_ARM(self, gcmd):
         pwm = gcmd.get_int('PWM', 0, minval=0, maxval=1)
-        self._check_ready(gcmd, 'idle', not pwm and self.file_state == 'paused')
+        motion = gcmd.get_int('MOTION', 0, minval=0, maxval=1)
+        resume = not (pwm or motion) and self.file_state == 'paused'
+        self._check_ready(gcmd, 'idle', resume)
         if pwm and not self.pwm:
             raise gcmd.error("Laser PWM is disabled")
+        if pwm and self.motion:
+            raise gcmd.error("Stationary PWM unavailable with motion sync")
+        if motion:
+            if not self.motion:
+                raise gcmd.error("Laser motion sync is disabled")
+            self.motion.check_axes()
+        self.motion_armed = bool(motion)
         self.pwm_armed = bool(pwm)
         self.arm_deadline = self.reactor.monotonic() + self.arm_timeout
         self.reactor.update_timer(self.timer, self.arm_deadline)
@@ -301,9 +359,11 @@ class Laser:
         self.cmd_GET_MACHINE_SAFETY(gcmd)
     cmd_GET_MACHINE_SAFETY_help = "Report laser safety status"
     def cmd_GET_MACHINE_SAFETY(self, gcmd):
-        gcmd.respond_info("simulation=%s mode=%s state=%s interlock=%s"
+        simulation = not (self.pwm_armed or self.motion_armed)
+        gcmd.respond_info("simulation=%s motion_armed=%s"
+                          " mode=%s state=%s interlock=%s"
                           " arm_timeout=%g fault=%s"
-                          % (str(not self.pwm_armed).lower(),
+                          % (str(simulation).lower(), self.motion_armed,
                              self.machine.mode, self.state, self.interlock,
                              self.arm_timeout, self.fault or 'none'))
     def get_status(self, eventtime):
@@ -315,6 +375,11 @@ class Laser:
         if self.source and p.mode == 'dynamic':
             power = (requested * (speed / (p.feed / 60.))
                      if moving and p.last_move['command'] == 'G1' else 0.)
+        duty = self.pwm.duty if self.pwm else 0.
+        if self.motion_armed:
+            clock = self.motion.clock(eventtime)
+            moving = self.motion.start <= clock < self.motion.end
+            duty = self.motion.duty if moving else 0.
         return {'state': self.state, 'simulated_power': power,
                 'source': self.source, 'file_state': self.file_state,
                 'power_mode': p.mode if self.source else 'off',
@@ -325,9 +390,11 @@ class Laser:
                 'last_move': p.last_move,
                 'armed': self.state in ('armed', 'active'),
                 'arm_timeout': self.arm_timeout, 'interlock': self.interlock,
-                'simulation': not self.pwm_armed, 'fault': self.fault,
+                'simulation': not (self.pwm_armed or self.motion_armed),
+                'motion_sync_enabled': self.motion is not None,
+                'motion_armed': self.motion_armed, 'fault': self.fault,
                 'pwm_enabled': self.pwm is not None,
-                'pwm_duty': self.pwm.duty if self.pwm else 0.}
+                'pwm_duty': duty}
     cmd_LASER_SIMULATE_help = "Simulate a timed output without driving a pin"
     def cmd_LASER_SIMULATE(self, gcmd):
         self._check_ready(gcmd, 'armed')
@@ -342,7 +409,7 @@ class Laser:
         self.power = power
         self.state = 'active'
         self.cmd_GET_LASER_STATUS(gcmd)
-    cmd_LASER_OFF_help = "Stop the laser simulation or PWM test"
+    cmd_LASER_OFF_help = "Stop simulation, PWM testing or laser motion"
     def cmd_LASER_OFF(self, gcmd):
         self._stop()
     cmd_GET_LASER_STATUS_help = "Report laser simulation, PWM and faults"
@@ -351,6 +418,8 @@ class Laser:
         status['simulation'] = str(status['simulation']).lower()
         gcmd.respond_info("simulation=%(simulation)s state=%(state)s"
                           " pwm_enabled=%(pwm_enabled)s pwm_duty=%(pwm_duty)g"
+                          " motion_sync_enabled=%(motion_sync_enabled)s"
+                          " motion_armed=%(motion_armed)s"
                           " simulated_power=%(simulated_power)g"
                           " power_mode=%(power_mode)s S=%(s_value)g"
                           " moving=%(moving)s file_state=%(file_state)s"

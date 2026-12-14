@@ -156,8 +156,8 @@ request +1 and -1 mm respectively. The `_FINE` variants request ±0.1 mm.
 ### [laser]
 
 Optional simulation and electrical PWM tests for [machine_mode](#machine_mode).
-Keep the laser disconnected. Only an explicitly armed PWM test can drive
-the shared output. Motion synchronization and engraving are unavailable.
+Keep the laser disconnected. Physical PWM requires explicit configuration
+and separate arming for stationary or synchronized motion tests.
 
 Add the following section to a configuration that already has
 `[machine_mode]` and restart Klipper.
@@ -165,8 +165,12 @@ Add the following section to a configuration that already has
 ```
 [laser]
 #enable_pwm: False
-#   Permit a stationary PWM test in laser mode. Requires the physical
+#   Permit electrical output in laser mode. Requires the physical
 #   shared_fan_pin in [machine_mode]. No output is allocated by default.
+#enable_motion_sync: False
+#   Requires enable_pwm. Select the motion queue in place of stationary
+#   PWM testing. Only Cartesian and CoreXY are supported. Keep input
+#   shaping and dual carriage out of the laser profile.
 #pwm_cycle_time: 0.001
 #   MCU software PWM period in seconds, from 0.001 to 0.025.
 #   The 1 kHz default is a test setting. Verify the board independently.
@@ -185,21 +189,24 @@ The simulator stays disabled in printer mode. In laser mode it starts
 idle and disarmed with zero simulated power. Without an interlock pin,
 the simulator permits arming and reports `unconfigured`. An open signal
 while armed or active stops the simulation and latches a fault.
-The host input also requests a stop during a PWM test. It cannot cut
+The host input also requests a stop during a PWM or motion test. It cannot cut
 electrical power. Use independent hardware protection.
 Use the [laser commands](G-Codes.md#laser)
 in the Mainsail console and inspect [laser status](Status_Reference.md#laser)
 through Moonraker. Removing the section and restarting removes the simulator.
 
-In laser mode with `[laser]`, **all virtual SD files are dry previews**.
+In laser mode with `[laser]`, **ordinary arming selects a dry preview**.
 The interpreter never forwards file lines to the normal command dispatcher.
-It uses the configured printer velocity and acceleration limits to estimate
+The preview uses configured printer velocity and acceleration to estimate
 XY motion. It does not check workpiece clearance, machine travel or homing.
+With both options enabled, [motion arming](G-Codes.md#synchronized-laser-motion)
+instead allows the next console session or virtual SD job to move real
+XY axes and queue PWM. Keep the hardware disconnected for validation.
 Printer mode keeps normal virtual SD execution and does not register the
 laser M codes. Remove any conflicting M3, M4 or M5 macros from the laser
 profile.
 
-For file previews, configure [virtual_sdcard](#virtual_sdcard) once,
+For file previews and motion tests, configure [virtual_sdcard](#virtual_sdcard) once,
 using your Moonraker G-code directory. Skip this example if an included
 file already defines that section.
 
