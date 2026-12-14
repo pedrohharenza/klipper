@@ -1,0 +1,84 @@
+# Machine mode regression guide
+
+## Run without a printer
+
+From the repository root, use a Python 3.10 virtual environment and run
+
+```sh
+python -m pip install -r scripts/klippy-requirements.txt
+python -B -m unittest discover -s test -p "test_*.py" -v
+```
+
+The tests use temporary configurations and simulated devices. They do
+not connect to Moonraker or change a running printer. Failure injection
+can log errors about missing files and failed saves. Check the final
+unittest result and process exit code.
+
+| Suite | What to check if it fails |
+| --- | --- |
+| `test_machine_mode.py` | Printer defaults, heaters, extrusion, homing, motion planning and focus limits |
+| `test_machine_mode_switching.py` | Macro visibility, saved modes, interrupted writes, cancellation, arming, interlocks and faults |
+| `test_conditional_config.py` | Include selection, calibration retention, endstops and shared pin conflicts |
+
+The [Build test workflow](../.github/workflows/build-test.yaml) runs
+the host suite in the `machine-mode` job on pushes and pull requests.
+The separate `build` job compiles MCU dictionaries and runs Klippy
+startup tests. On Linux with that build environment already prepared,
+repeat the two laser startup cases with
+
+```sh
+ci_build/python-env/bin/python scripts/test_klippy.py -d ci_build/dict \
+    test/klippy/conditional_laser.test test/klippy/conditional_laser_conflict.test
+```
+
+The first case must start and accept XY motion. The second deliberately
+assigns the fan to reserved PC0 and must fail startup. The host suite
+checks the rejection reason. Keep the conflict fixture off the printer.
+
+## Pi Zero 2 W and Ender 3 S1 Pro checklist
+
+Record the date, Git revision, board revision, configuration backup,
+Klipper and Mainsail versions, and any relevant console or log excerpts.
+Mark each item passed, failed or skipped with a reason. Stop on unexpected
+motion, heating, or configuration errors. Keep the laser disconnected
+throughout. Software tests cannot verify the electrical state of PC0.
+
+### Printer baseline
+
+- [ ] Back up the working configuration, includes and saved calibration.
+      Verify the Sprite and CR Touch are installed with power off.
+- [ ] Confirm the existing printer configuration starts without
+      `[machine_mode]`. Record normal temperature readings and fan behavior.
+- [ ] With the calibrated printer profile and dashboard macros installed,
+      confirm `GET_MACHINE_MODE` reports printer and no pending change.
+      Verify normal homing, cooling and an established printer test job.
+      Laser safety and focus macros should be absent.
+- [ ] While idle, select `LASER_MODE`. Confirm printer remains active,
+      laser is pending and movement commands are blocked. Cancel with
+      `CANCEL_MODE_CHANGE` before swapping tools. Restart and confirm
+      printer mode and calibration are retained.
+
+### Laser simulation
+
+- [ ] Stage laser mode again. Follow the [tool change procedure](../docs/G-Codes.md#set_machine_mode).
+      Wait for cooldown and power off before disconnecting the Sprite
+      ribbon and CR Touch. Leave the expansion port disconnected.
+- [ ] After startup confirm laser mode, no pending change, and no loaded
+      extruder, hotend fan or probe. Confirm the three safety macros appear.
+      `GET_MACHINE_SAFETY` should report idle. Record the interlock state.
+- [ ] Check clearance before homing. Verify `G28` homes only X and Y.
+      Confirm `G28 Z` and ordinary Z moves are rejected. Focus buttons
+      should be absent by default. If testing relative focus, check travel
+      clearance first and verify a small jog and return.
+- [ ] Confirm `LASER_SIMULATE POWER=0.1` is rejected before arming.
+      Use `ARM_LASER`, wait beyond the configured timeout and verify idle.
+      Arm again, simulate once and verify zero simulated power after expiry
+      with `GET_LASER_STATUS`. Verify `DISARM_LASER` cancels arming.
+- [ ] If an interlock input is configured, check that opening it while
+      armed latches a fault. Closing it alone must leave the fault latched.
+      After correcting the cause, verify `RESET_MACHINE_FAULT` returns
+      to idle without arming.
+- [ ] Stage printer mode, power off and restore the Sprite and CR Touch.
+      Verify printer startup, saved calibration and normal cooling again.
+      If recovery is needed, restore the matching hardware and backed-up
+      printer configuration before resuming operation.

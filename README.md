@@ -25,6 +25,9 @@ The [Ender 3 S1 Pro example](config/ender3-s1-pro-modes/printer.cfg)
 uses [conditional includes](docs/Config_Reference.md#include_if) to load
 the Sprite and CR Touch settings only in printer mode.
 
+See the [machine mode regression guide](test/Machine_Mode_Regression.md)
+for the host test command, GitHub Actions checks and a Pi hardware checklist.
+
 | Branch | Purpose |
 | --- | --- |
 | `master` | Tracks original Klipper's `upstream/master`, without fork-specific changes. |

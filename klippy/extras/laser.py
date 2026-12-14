@@ -28,8 +28,10 @@ class Laser:
         printer.register_event_handler('klippy:shutdown', self._shutdown)
         printer.register_event_handler('klippy:disconnect', self._disable)
         printer.register_event_handler('gcode:request_restart', self._disable)
-        printer.register_event_handler('machine_mode:prepare_change', self._disable)
-        printer.register_event_handler('machine_mode:cancel_change', self._ready)
+        printer.register_event_handler('machine_mode:prepare_change',
+                                       self._disable)
+        printer.register_event_handler('machine_mode:cancel_change',
+                                       self._ready)
         printer.register_event_handler('gcode:command_error', self._error)
         for event in ('homing:homing_move_begin', 'toolhead:sync_print_time',
                       'virtual_sdcard:reset_file', 'virtual_sdcard:start',
