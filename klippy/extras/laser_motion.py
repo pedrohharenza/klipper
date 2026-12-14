@@ -1,4 +1,4 @@
-# Single-segment XY motion using Klipper's queued PWM and planner clock.
+# XY motion using Klipper's queued PWM and planner clock.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import bisect, math
@@ -40,11 +40,14 @@ def dynamic_updates(move, duration, cycle, feed, power):
         yield start, power * max(0., min(1., speed / feed))
 
 class LaserMotion:
-    def __init__(self, laser):
+    def __init__(self, laser, continuous):
         self.laser = laser
         self.printer = laser.printer
         self.pwm = laser.pwm
         self.planning = False
+        self.continuous = continuous
+        self.streaming = False
+        self.pending = 0
         self.start = self.end = self.duty = 0.
         self.updates = []
         self.offset = (0., 0.)
@@ -71,9 +74,57 @@ class LaserMotion:
         th = self.check_axes()
         self.offset = (0., 0.)
         self.laser.program.position = tuple(th.get_position()[:2])
+    def drain(self):
+        # Flush the remaining lookahead before waiting. Keep the SD worker
+        # active until the final off event so cancellation still reaches us.
+        th = self.printer.lookup_object('toolhead')
+        self.planning = True
+        try:
+            th.get_last_move_time()
+        finally:
+            self.planning = False
+        if self.pending:
+            self.printer.invoke_shutdown("Missing laser timing callback")
+            raise self.laser.gcode.error("Incomplete laser motion queue")
+        reactor = self.laser.reactor
+        now = reactor.monotonic()
+        while self.streaming and self.busy(now):
+            now = reactor.pause(now + .025)
+        self.streaming = False
+    def _queue(self, th, target, feed, duty, dynamic):
+        # Snapshot modal state now. Lookahead may resolve the move many
+        # lines later, including from a background step flush.
+        def planned(move, end):
+            if not self.laser.motion_armed or self.printer.is_shutdown():
+                return
+            self.pending -= 1
+            self._schedule(move, end, feed, duty, dynamic)
+            self.laser.refresh_motion()
+        if not self.streaming:
+            th.dwell(0.)
+            if not self.laser.motion_armed or self.printer.is_shutdown():
+                return
+            self.streaming = True
+        self.pending += 1
+        try:
+            th.move(target, feed, timing_callback=planned)
+        except self.laser.gcode.error:
+            # Kinematics can reject the target before it enters lookahead.
+            if not self.printer.is_shutdown():
+                self.pending -= 1
+            raise
+        self.printer.send_event('toolhead:manual_move')
     def process(self, cmd):
         p = self.laser.program
         error = self.laser.gcode.error
+        # If the background flush consumed the queue during a file read,
+        # its final off event is committed. Start a new run after that stop.
+        if self.streaming and (not self.pending
+                               or cmd in ('G0', 'G92', 'M5', 'M2', 'M30')
+                               or not p.s or p.mode == 'off'):
+            self.drain()
+            if not self.laser.motion_armed:
+                return
         if cmd == 'G92':
             pos = self.check_axes().get_position()
             self.offset = tuple(pos[i] - p.position[i] for i in (0, 1))
@@ -101,6 +152,9 @@ class LaserMotion:
             raise error("Split laser moves longer than 60 seconds")
         self.planning = True
         try:
+            if self.continuous and self.laser.source == 'file' and duty:
+                self._queue(th, target, p.feed / 60., duty, p.mode == 'dynamic')
+                return
             # Prime a fresh queue, then flush just this one move. Read the
             # actual trapezoid after lookahead applies the kinematic limits.
             th.dwell(0.)
@@ -119,36 +173,59 @@ class LaserMotion:
             self.planning = False
         if not self.laser.motion_armed or self.printer.is_shutdown():
             raise error("Laser planning interrupted")
+        if len(times) != 1:
+            self.printer.invoke_shutdown("Missing laser timing callback")
+            raise error("Missing laser timing callback")
+        self._schedule(move, times[0], p.feed / 60., duty, p.mode == 'dynamic')
+    def _schedule(self, move, end, feed, duty, dynamic):
+        error = self.laser.gcode.error
         duration = move.accel_t + move.cruise_t + move.decel_t
-        if len(times) != 1 or not 0. < duration <= 60.:
+        if not 0. < duration <= 60.:
             self.printer.invoke_shutdown("Invalid laser planner timing")
             raise error("Invalid planned laser move duration")
-        self.end = times[0]
-        self.start = self.end - duration
+        start = end - duration
+        now = self.laser.reactor.monotonic()
+        if not self.streaming or self.end <= self.clock(now):
+            self.start = start
+            self.updates = []
+        elif self.updates:
+            # Retain only the current duty and future transitions.
+            index = bisect.bisect_right(self.updates,
+                                        (self.clock(now), float('inf')))
+            if index > 1:
+                del self.updates[:index-1]
+        self.end = end
         self.duty = duty
-        self.updates = []
         if duty:
-            now = self.laser.reactor.monotonic()
-            if self.start < self.clock(now + self.pwm.mcu.min_schedule_time()):
+            if start < self.clock(now + self.pwm.mcu.min_schedule_time()):
                 self.duty = 0.
                 self.printer.invoke_shutdown("Missed laser scheduling window")
                 raise error("Too late to schedule laser PWM")
             try:
-                if p.mode == 'dynamic':
+                if dynamic:
                     profile = dynamic_updates(move, duration, self.pwm.cycle,
-                                              p.feed / 60., duty)
-                    self.updates = [(self.start + t, v) for t, v in profile]
+                                              feed, duty)
+                    updates = [(start + t, v) for t, v in profile]
+                elif self.updates and self.updates[-1][1] == duty:
+                    updates = []
                 else:
-                    self.updates = [(self.start, duty)]
-                self.updates.append((self.end, 0.))
-                for when, value in self.updates:
+                    updates = [(start, duty)]
+                # A lazy flush can leave more powered moves in lookahead.
+                # Only close the run when its final move has been planned.
+                if not self.pending:
+                    updates.append((end, 0.))
+                for when, value in updates:
                     self.pwm.pin.set_pwm(when, value)
+                self.updates.extend(updates)
             except Exception:
                 self.printer.invoke_shutdown("Laser PWM scheduling failed")
                 raise
     def stop(self):
         # A queued rising edge cannot be recalled with another set_pwm().
-        powered = self.duty and self.busy(self.laser.reactor.monotonic())
+        powered = self.pending or (self.duty and self.busy(
+            self.laser.reactor.monotonic()))
+        self.pending = 0
+        self.streaming = False
         self.duty = self.start = self.end = 0.
         self.updates = []
         if powered and not self.printer.is_shutdown():

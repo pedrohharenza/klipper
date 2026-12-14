@@ -54,6 +54,9 @@ class Laser:
             raise config.error("Expected 0.001 <= pwm_cycle_time <= 0.025")
         enabled = config.getboolean('enable_pwm', False)
         sync = config.getboolean('enable_motion_sync', False)
+        continuous = config.getboolean('continuous_motion', False)
+        if continuous and not sync:
+            raise config.error("continuous_motion requires enable_motion_sync")
         if sync and not enabled:
             raise config.error("enable_motion_sync requires enable_pwm")
         if enabled and self.machine.mode == 'laser':
@@ -62,7 +65,7 @@ class Laser:
                 if self.machine.kin not in ('cartesian', 'corexy'):
                     raise config.error("Laser motion requires cartesian"
                                        " or corexy kinematics")
-                self.motion = laser_motion.LaserMotion(self)
+                self.motion = laser_motion.LaserMotion(self, continuous)
         self.timer = self.reactor.register_timer(self._expire)
         self.state = 'disabled'
         self.power = 0.
@@ -101,7 +104,8 @@ class Laser:
         if self.machine.mode == 'laser' and self.state == 'disabled':
             self.state = 'idle'
     def _sync(self, *args):
-        if not (self.motion_armed and self.motion.planning):
+        if not (self.motion_armed and (self.motion.planning
+                                      or self.motion.pending)):
             self._stop()
     def _stop(self, *args):
         if self.motion_armed:
@@ -197,6 +201,11 @@ class Laser:
         base = now + duration if self.source == 'file' else now
         self.arm_deadline = base + self.arm_timeout
         self.reactor.update_timer(self.timer, self.arm_deadline)
+    def refresh_motion(self):
+        now = self.reactor.monotonic()
+        delay = max(0., self.motion.end - self.motion.clock(now))
+        self.arm_deadline = now + delay + self.arm_timeout
+        self.reactor.update_timer(self.timer, self.arm_deadline)
     def _process(self, line):
         self._check_deadline(self.gcode)
         p = self.program
@@ -207,10 +216,8 @@ class Laser:
         self.power = 0.
         if self.motion_armed:
             self.motion.process(cmd)
-            now = self.reactor.monotonic()
-            delay = max(0., self.motion.end - self.motion.clock(now))
-            self.arm_deadline = now + delay + self.arm_timeout
-            self.reactor.update_timer(self.timer, self.arm_deadline)
+            if self.motion_armed:
+                self.refresh_motion()
             return cmd
         if cmd in ('G0', 'G1'):
             duration = p.last_move['duration']
@@ -314,6 +321,8 @@ class Laser:
             self._set_fault(str(e))
             raise
         if self.motion_armed:
+            if self.motion.streaming:
+                return
             now = self.reactor.monotonic()
             while self.motion.busy(now) and not self.sd.must_pause_work:
                 now = self.reactor.pause(now + .025)
@@ -322,6 +331,9 @@ class Laser:
         now = self.reactor.monotonic()
         while now < self.move_end and not self.sd.must_pause_work:
             now = self.reactor.pause(min(self.move_end, now + .05))
+    def finish_moves(self):
+        if self.motion_armed and self.motion.streaming:
+            self.motion.drain()
     def end_file(self):
         if self.file_state == 'running':
             if self.sd.current_file is not None:
@@ -393,6 +405,8 @@ class Laser:
                 'arm_timeout': self.arm_timeout, 'interlock': self.interlock,
                 'simulation': not (self.pwm_armed or self.motion_armed),
                 'motion_sync_enabled': self.motion is not None,
+                'continuous_motion': bool(self.motion and
+                                          self.motion.continuous),
                 'motion_armed': self.motion_armed, 'fault': self.fault,
                 'pwm_enabled': self.pwm is not None,
                 'pwm_duty': duty}
@@ -420,6 +434,7 @@ class Laser:
         gcmd.respond_info("simulation=%(simulation)s state=%(state)s"
                           " pwm_enabled=%(pwm_enabled)s pwm_duty=%(pwm_duty)g"
                           " motion_sync_enabled=%(motion_sync_enabled)s"
+                          " continuous_motion=%(continuous_motion)s"
                           " motion_armed=%(motion_armed)s"
                           " simulated_power=%(simulated_power)g"
                           " power_mode=%(power_mode)s S=%(s_value)g"

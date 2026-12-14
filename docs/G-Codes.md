@@ -969,9 +969,10 @@ earlier moves have already run. Start files at byte zero.
   G90, G91 and G92 apply within the session. Z and extrusion are excluded.
   The planner checks machine limits. Check the path for obstacles separately.
 - M3 selects constant power without energizing the pin at rest. S divided
-  by `s_max` sets the duty for a moving G1. Each powered segment queues
-  an on event at the planned start and zero at the planned end. Long moves
-  refresh the MCU watchdog. G0, S0 and zero-distance moves stay off.
+  by `s_max` sets the duty for a moving G1. Power begins at the planned
+  start and returns to zero at the end of the powered path. Long moves
+  refresh the MCU watchdog. G0 and S0 stay off. Zero-distance commands
+  do not generate pulses.
   A file M5 clears power until another M3 or M4.
 - M4 scales the requested duty by planned XY speed divided by the
   programmed feed rate. For example, at half the programmed speed,
@@ -983,7 +984,7 @@ earlier moves have already run. Start files at byte zero.
   It scales the last partial pulse to the remaining travel. Short moves
   may have only one pulse. PWM resolution and timing affect the result.
   The controller has no feedback on actual speed or optical power.
-- Each move starts and ends at rest. Files wait between segments. Allow
+- By default, moves start and end at rest. Files wait between segments. Allow
   a console move to finish before the next command. Split segments longer
   than 60 seconds. Powered moves must span at least one step. Timing follows
   planned motion and cannot detect missed steps or a stalled axis.
@@ -992,6 +993,25 @@ earlier moves have already run. Start files at byte zero.
   Interrupting queued or active powered motion, including an interlock
   opening or a command error, requests Klipper shutdown to clear pending
   output. Resolve the cause, restart and rehome after shutdown.
+
+##### Continuous file motion
+
+Set `continuous_motion: True` in `[laser]` with both PWM and motion sync
+enabled. Restart and follow the same disconnected motion test procedure.
+This option applies only to virtual SD files started with `LASER_ARM MOTION=1`.
+
+Klipper plans consecutive powered G1 moves together. Straight segments
+can maintain speed through a join. The planner slows down for corners and
+can stop at reversals. M3 holds the same requested duty across a join
+unless the power setting changes. M4 follows each segment's planned speed,
+including its entry and exit speeds. Feed and power changes apply to the
+following motion, including changes on a G1 line.
+
+G0, S0, M5, G92 and program or file end finish the current powered path
+and wait for output to turn off. If lookahead runs out of moves, the next
+path starts from rest. File progress can lead physical motion while moves
+are buffered. Interrupting pending powered moves requests shutdown even
+if the first pulse has yet to run.
 
 #### LASER_DISARM
 

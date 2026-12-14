@@ -21,7 +21,7 @@ unittest result and process exit code.
 | `test_conditional_config.py` | Include selection, calibration retention, endstops and shared pin conflicts |
 | `test_laser_gcode.py` | M3/M4/M5, S scaling, virtual XY moves, file isolation, pause, cancellation, faults and printer dispatch |
 | `test_laser_pwm.py` | PWM ownership, arming, duty, timeout, interruptions and preview isolation |
-| `test_laser_motion.py` | Planner timing, M3 and M4 duty, watchdog refresh, travel, file execution and interruptions |
+| `test_laser_motion.py` | Planner timing, continuous joins and corners, M3 and M4 duty, watchdog refresh, travel, file execution and interruptions |
 
 The [Build test workflow](../.github/workflows/build-test.yaml) runs
 the host suite in the `machine-mode` job on pushes and pull requests.
@@ -101,7 +101,12 @@ throughout. Software tests cannot verify the electrical state of PC0.
       than 500 ms. Compare M3 and M4 on the same path. Verify M4 ramps
       up and down, respects speed limits, and is off at rest. Verify
       interruption during a powered move requests
-      shutdown and clears queued output. Restore both defaults afterward.
+      shutdown and clears queued output.
+- [ ] With the module disconnected, enable `continuous_motion` and compare
+      consecutive straight segments and corners. Check M3 continuity, M4
+      duty during cornering, and zero output during travel and after EOF.
+      Interrupt a buffered job and confirm shutdown clears pending output.
+      Restore all three disabled defaults afterward.
 - [ ] Stage printer mode, power off and restore the Sprite and CR Touch.
       Verify printer startup, saved calibration and normal cooling again.
       If recovery is needed, restore the matching hardware and backed-up

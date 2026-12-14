@@ -283,6 +283,14 @@ class VirtualSD:
                     continue
                 if not data:
                     # End of file
+                    if self.preview is not None:
+                        try:
+                            self.preview.finish_moves()
+                        except Exception:
+                            logging.exception("virtual_sdcard laser motion")
+                            break
+                        if self.must_pause_work:
+                            break
                     self.current_file.close()
                     self.current_file = None
                     logging.info("Finished SD card print")
