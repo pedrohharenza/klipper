@@ -1,6 +1,43 @@
 # Single-segment XY motion using Klipper's queued PWM and planner clock.
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
+import bisect, math
+
+# Limit queue growth on long ramps. Group complete PWM periods because
+# loading a new software PWM setting restarts the pulse on the MCU.
+def dynamic_updates(move, duration, cycle, feed, power):
+    ramp = max(move.accel_t, move.decel_t)
+    stride = int(math.ceil(max(.005, ramp / 64.) / cycle))
+    refresh = int(.250 / cycle)
+    count = int(duration / cycle)
+    boundaries = (int(math.ceil(move.accel_t / cycle)),
+                  int((move.accel_t + move.cruise_t) / cycle))
+    # Integrate the planned velocity over each interval. The missing area
+    # below cruise speed consists of the two triangular ramp portions.
+    def distance(t):
+        accel_left = max(0., move.accel_t - t)
+        decel_done = max(0., t - move.accel_t - move.cruise_t)
+        return (move.cruise_v * t - .5 * move.accel
+                * (move.accel_t**2 - accel_left**2 + decel_done**2))
+    index = 0
+    while index < count:
+        if index < boundaries[0]:
+            limit = min(index + stride, boundaries[0])
+        elif index < boundaries[1]:
+            limit = boundaries[1]
+        else:
+            limit = index + stride
+        limit = min(limit, count, index + refresh)
+        start, end = index * cycle, limit * cycle
+        speed = (distance(end) - distance(start)) / (end - start)
+        yield start, power * max(0., min(1., speed / feed))
+        index = limit
+    # A fractional final period still starts with a full-width pulse.
+    # Scale its on-time to the distance covered before the stop event.
+    start = count * cycle
+    if duration - start > 1.e-8:
+        speed = (distance(duration) - distance(start)) / cycle
+        yield start, power * max(0., min(1., speed / feed))
 
 class LaserMotion:
     def __init__(self, laser):
@@ -9,11 +46,15 @@ class LaserMotion:
         self.pwm = laser.pwm
         self.planning = False
         self.start = self.end = self.duty = 0.
+        self.updates = []
         self.offset = (0., 0.)
     def clock(self, now):
         return self.pwm.mcu.estimated_print_time(now)
     def busy(self, now):
         return self.end > self.clock(now)
+    def duty_at(self, clock):
+        index = bisect.bisect_right(self.updates, (clock, float('inf')))
+        return self.updates[index-1][1] if index else 0.
     def check_axes(self):
         th = self.printer.lookup_object('toolhead')
         kin = th.get_kinematics()
@@ -33,8 +74,6 @@ class LaserMotion:
     def process(self, cmd):
         p = self.laser.program
         error = self.laser.gcode.error
-        if cmd == 'M4':
-            raise error("M4 is only available in simulation")
         if cmd == 'G92':
             pos = self.check_axes().get_position()
             self.offset = tuple(pos[i] - p.position[i] for i in (0, 1))
@@ -47,7 +86,9 @@ class LaserMotion:
             target[i] = p.position[i] + self.offset[i]
         if not p.last_move['duration'] or target == pos:
             return
-        duty = p.last_move['power']
+        # The preview's mean power uses estimated timing. Start from the
+        # unscaled S request and apply the actual planner limits once.
+        duty = p.s / p.s_max if cmd == 'G1' and p.mode != 'off' else 0.
         if duty:
             # A nonzero geometric move may still round to zero steps.
             steppers = th.get_kinematics().get_steppers()
@@ -85,6 +126,7 @@ class LaserMotion:
         self.end = times[0]
         self.start = self.end - duration
         self.duty = duty
+        self.updates = []
         if duty:
             now = self.laser.reactor.monotonic()
             if self.start < self.clock(now + self.pwm.mcu.min_schedule_time()):
@@ -92,8 +134,15 @@ class LaserMotion:
                 self.printer.invoke_shutdown("Missed laser scheduling window")
                 raise error("Too late to schedule laser PWM")
             try:
-                self.pwm.pin.set_pwm(self.start, duty)
-                self.pwm.pin.set_pwm(self.end, 0.)
+                if p.mode == 'dynamic':
+                    profile = dynamic_updates(move, duration, self.pwm.cycle,
+                                              p.feed / 60., duty)
+                    self.updates = [(self.start + t, v) for t, v in profile]
+                else:
+                    self.updates = [(self.start, duty)]
+                self.updates.append((self.end, 0.))
+                for when, value in self.updates:
+                    self.pwm.pin.set_pwm(when, value)
             except Exception:
                 self.printer.invoke_shutdown("Laser PWM scheduling failed")
                 raise
@@ -101,5 +150,6 @@ class LaserMotion:
         # A queued rising edge cannot be recalled with another set_pwm().
         powered = self.duty and self.busy(self.laser.reactor.monotonic())
         self.duty = self.start = self.end = 0.
+        self.updates = []
         if powered and not self.printer.is_shutdown():
             self.printer.invoke_shutdown("Interrupted powered laser motion")

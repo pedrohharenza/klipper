@@ -127,7 +127,7 @@ class MotionTest(ModeFixture):
             self.boot()
 
     def test_invalid_motion(self):
-        for line in ('G1 X300', 'G1 X10.001', 'M4 S200', 'G1 Z0', 'G1 E1',
+        for line in ('G1 X300', 'G1 X10.001', 'M4 S1001', 'G1 Z0', 'G1 E1',
                      'G1 Y30 F1'):
             self.run_cmd('LASER_ARM MOTION=1\nM3 S500')
             with self.assertRaises(gcode.CommandError, msg=line):
@@ -137,6 +137,80 @@ class MotionTest(ModeFixture):
             self.run_cmd('RESET_MACHINE_FAULT')
         self.th.trapq_append.assert_not_called()
         self.pin.set_pwm.assert_not_called()
+
+    def test_dynamic_speed_limit_and_status(self):
+        self.run_cmd('LASER_ARM MOTION=1\nM04 S800')
+        self.pin.set_pwm.assert_not_called()
+        self.run_cmd('G1 X20 F6000')
+        events = [c.args for c in self.pin.set_pwm.call_args_list]
+        start = self.th.trapq_append.call_args.args[1]
+        self.assertAlmostEqual(events[0][0], start)
+        self.assertAlmostEqual(events[-1][0], start + .3)
+        self.assertEqual(events[-1][1], 0.)
+        # The planner limits 100 mm/s to 50 mm/s. Integrating duty over
+        # the 10 mm move should give .8 * 10 / 100 seconds of on-time.
+        self.assertAlmostEqual(max(v for t, v in events), .4)
+        area = 0.
+        for (t, value), (next_t, _) in zip(events, events[1:]):
+            self.assertGreater(next_t, t)
+            area += (next_t - t) * value
+            status = self.laser.get_status((t + next_t) / 2.)
+            self.assertEqual(status['pwm_duty'], value)
+            self.assertEqual(status['power_mode'], 'dynamic')
+            self.assertEqual(status['simulated_power'], 0.)
+        self.assertAlmostEqual(area, .08)
+        for t, duty in ((-.1, 0.), (.002, .01), (.15, .4), (.298, .01),
+                        (.31, 0.)):
+            self.assertAlmostEqual(self.laser.get_status(start+t)['pwm_duty'],
+                                   duty)
+
+    def test_dynamic_file_switches(self):
+        self.run_file('M4 S500\nG0 X15\nG1 X15\nG1 X20 S0\nS800\n'
+                      'G1 X30 F600\nM5\nG1 X40 S900\nM3 S200\nG1 X50')
+        self.assertEqual(self.laser.file_state, 'complete')
+        moves = self.th.trapq_append.call_args_list
+        self.assertEqual(len(moves), 5)
+        events = [c.args for c in self.pin.set_pwm.call_args_list]
+        self.assertAlmostEqual(events[0][0], moves[2].args[1])
+        self.assertAlmostEqual(max(v for t, v in events), .8)
+        self.assertAlmostEqual(events[-3][0], sum(moves[2].args[1:5]))
+        self.assertEqual(events[-3][1], 0.)
+        self.assertAlmostEqual(events[-2][0], moves[4].args[1])
+        self.assertEqual(events[-2][1], .2)
+        self.assertEqual(events[-1][1], 0.)
+
+    def test_dynamic_shorter_than_cycle(self):
+        self.laser.pwm.cycle = .025
+        self.run_cmd('LASER_ARM MOTION=1\nM4 S500\nG1 X10.02 F600')
+        on, off = self.pin.set_pwm.call_args_list
+        self.assertLess(off.args[0] - on.args[0], .025)
+        self.assertAlmostEqual(on.args[1] * .025, .5 * .02 / 10.)
+        self.assertEqual(off.args[1], 0.)
+
+    def test_dynamic_triangular_profile(self):
+        # Disable minimum cruise distance. This move never reaches its
+        # requested feed and ends part way through the final PWM period.
+        self.th.mcr_pseudo_accel = self.th.max_accel
+        self.run_cmd('LASER_ARM MOTION=1\nM4 S600\nG1 X11 F3000')
+        args = self.th.trapq_append.call_args.args
+        self.assertAlmostEqual(args[3], 0.)
+        events = [c.args for c in self.pin.set_pwm.call_args_list]
+        self.assertAlmostEqual(events[-1][0], sum(args[1:5]))
+        self.assertEqual(events[-1][1], 0.)
+        self.assertLess(max(v for t, v in events), .6)
+        cycle = self.laser.pwm.cycle
+        self.assertLess(events[-1][0] - events[-2][0], cycle)
+        area = sum(value * max(cycle, end - start)
+                   for (start, value), (end, _) in zip(events, events[1:]))
+        self.assertAlmostEqual(area, .6 / 50.)
+
+    def test_dynamic_interrupt(self):
+        self.run_cmd('LASER_ARM MOTION=1\nM4 S500\nG1 X20 F6000')
+        self.advance(100.3)
+        self.laser._interlock_changed(100.3, False)
+        self.printer.invoke_shutdown.assert_called_once()
+        self.assertEqual(self.laser.state, 'fault')
+        self.assertEqual(self.laser.get_status(100.3)['pwm_duty'], 0.)
 
     def test_mid_move_stop(self):
         self.run_cmd('LASER_ARM MOTION=1\nM3 S500\nG1 X20\nM5')
@@ -161,7 +235,7 @@ class MotionTest(ModeFixture):
         self.pin.set_pwm.assert_not_called()
         self.printer.invoke_shutdown.assert_not_called()
 
-    def test_queued_watchdog_refresh(self):
+    def queued_events(self, program):
         # Run the real queued driver with a simulated sync emitter.
         pin = pwm_tool.MCU_queued_pwm.__new__(pwm_tool.MCU_queued_pwm)
         pin._mcu = self.mcu
@@ -174,9 +248,24 @@ class MotionTest(ModeFixture):
         pin._syncemitter, pin._syncemitter_queue_msg = Mock(), Mock()
         pin._motion_queuing = self.th.motion_queuing
         self.laser.pwm.pin = pin
-        self.run_file('M3 S300\nG1 X30 F600')
-        events = [call.args[2] for call in
-                  pin._syncemitter_queue_msg.call_args_list]
+        self.run_file(program)
+        return [call.args[2] for call in
+                pin._syncemitter_queue_msg.call_args_list]
+
+    def test_dynamic_watchdog_refresh(self):
+        events = self.queued_events('M4 S300\nG1 X30 F600')
+        self.assertEqual(events[0][2], 100250000)
+        self.assertEqual(events[-1][2], 102270000)
+        self.assertEqual(events[-1][3], 0)
+        self.assertEqual(max(e[3] for e in events), 300)
+        self.assertLess(events[0][3], 300)
+        self.assertLess(events[-2][3], 300)
+        for prev, cur in zip(events, events[1:]):
+            self.assertGreater(cur[2], prev[2])
+            self.assertLessEqual(cur[2] - prev[2], 500000)
+
+    def test_queued_watchdog_refresh(self):
+        events = self.queued_events('M3 S300\nG1 X30 F600')
         self.assertEqual([e[3] for e in events], [300] * 5 + [0])
         self.assertEqual(events[0][2], 100250000)
         self.assertEqual(events[-1][2], 102270000)
