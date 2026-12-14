@@ -1,0 +1,209 @@
+# Exercise synchronized XY moves through the real Python lookahead queue.
+from unittest.mock import Mock, patch
+from test_machine_mode import toolhead, cartesian
+from test_machine_mode_switching import ModeFixture, configfile, gcode
+from extras import pwm_tool
+
+
+class MotionTest(ModeFixture):
+    def setUp(self):
+        super().setUp()
+        self.data = self.path.read_text().replace(
+            'mode: printer', 'mode: laser\nshared_fan_pin: PC0')
+        self.data += ('[pause_resume]\n[virtual_sdcard]\npath: %s\n'
+                      '[laser]\nenable_pwm: True\nenable_motion_sync: True\n'
+                      % self.path.parent)
+        self.path.write_text(self.data)
+        with patch.object(pwm_tool, 'MCU_queued_pwm') as driver:
+            self.boot()
+        self.pin = driver.return_value
+        self.pin.get_mcu.return_value.estimated_print_time.side_effect = (
+            lambda t: t)
+        self.pin.get_mcu.return_value.min_schedule_time.return_value = .1
+        self.laser = self.objects['laser']
+        self.sd = self.objects['virtual_sdcard']
+        self.addCleanup(self.close_file)
+        self.reactor = self.printer.get_reactor()
+        self.reactor.NEVER, self.reactor.NOW = 1.e16, 0.
+        self.reactor.monotonic.return_value = 100.
+        self.reactor.pause.side_effect = self.advance
+        self.gc.get_mutex().test.return_value = False
+        self.printer.invoke_shutdown.side_effect = self.shutdown
+        th = self.objects['toolhead'] = self.th = toolhead.ToolHead.__new__(
+            toolhead.ToolHead)
+        th.printer, th.reactor, th.mcu = self.printer, self.reactor, self.mcu
+        th.commanded_pos = [10., 20., 3., 0.]
+        th.kin = cartesian.CartKinematics.__new__(cartesian.CartKinematics)
+        th.kin.limits = [(0., 200.), (0., 200.), (1., -1.)]
+        th.kin.axes_min = th.kin.axes_max = None
+        steppers = [Mock(), Mock()]
+        for i, stepper in enumerate(steppers):
+            stepper.get_step_dist.return_value = .01
+            stepper.calc_position_from_coord.side_effect = lambda p, i=i: p[i]
+        th.kin.get_steppers = lambda: steppers
+        th.extra_axes = [Mock()]
+        th.max_velocity, th.max_accel = 50., 500.
+        th.mcr_pseudo_accel, th.junction_deviation = 250., .01
+        th.lookahead = toolhead.LookAheadQueue()
+        th.motion_queuing = Mock()
+        th.motion_queuing.calc_step_gen_restart.return_value = 0.
+        th.trapq, th.trapq_append = Mock(), Mock()
+        th.special_queuing_state = 'NeedPrime'
+        th.print_time, th.priming_timer = 0., None
+        self.objects['gcode_move'].position_with_transform = th.get_position
+
+    def shutdown(self, reason):
+        self.printer.is_shutdown.return_value = True
+        self.printer.send_event('klippy:shutdown')
+
+    def advance(self, when):
+        now = max(self.reactor.monotonic(), when)
+        self.reactor.monotonic.return_value = now
+        return now
+
+    def close_file(self):
+        if self.sd.current_file:
+            self.sd.current_file.close()
+
+    def run_file(self, lines, arm='LASER_ARM MOTION=1'):
+        self.path.with_name('xy.gcode').write_text(lines)
+        self.run_cmd(arm + '\nSDCARD_PRINT_FILE FILENAME=xy.gcode')
+        self.sd.work_handler(100.)
+
+    def test_actual_planner_timing(self):
+        self.run_cmd('LASER_ARM MOTION=1\nM3 S500')
+        self.pin.set_pwm.assert_not_called()
+        self.run_cmd('G1 X20 F6000 S250')
+        args = self.th.trapq_append.call_args.args
+        start = args[1]
+        end = start + sum(args[2:5])
+        self.assertAlmostEqual(start, 100.25)
+        self.assertAlmostEqual(end, 100.55)
+        on, off = self.pin.set_pwm.call_args_list
+        self.assertAlmostEqual(on.args[0], start)
+        self.assertEqual(on.args[1], .25)
+        self.assertAlmostEqual(off.args[0], end)
+        self.assertEqual(off.args[1], 0.)
+        for when, duty in [(100., 0.), (100.3, .25), (101., 0.)]:
+            status = self.laser.get_status(when)
+            self.assertEqual(status['pwm_duty'], duty)
+            self.assertFalse(status['simulation'])
+        self.advance(101.)
+        self.run_cmd('M5')
+        self.printer.invoke_shutdown.assert_not_called()
+        self.assertEqual(self.laser.state, 'idle')
+
+    def test_file_modal_power_and_travel(self):
+        self.run_file('G92 X0 Y0\nM3 S400\nG0 X5\nG1 X5\nG91\n'
+                      'G1 Y10 F600\nS0\nG1 X5\nM5\nG1 Y5 S900')
+        self.assertEqual(self.laser.file_state, 'complete')
+        self.assertEqual(self.th.get_position(), [20., 35., 3., 0.])
+        self.assertEqual(self.objects['gcode_move'].last_position,
+                         self.th.get_position())
+        self.assertEqual(self.th.trapq_append.call_count, 4)
+        on, off = self.pin.set_pwm.call_args_list
+        args = self.th.trapq_append.call_args_list[1].args
+        self.assertAlmostEqual(on.args[0], args[1])
+        self.assertEqual(on.args[1], .4)
+        self.assertAlmostEqual(off.args[0], sum(args[1:5]))
+        self.assertEqual(off.args[1], 0.)
+        self.assertFalse(self.laser.motion_armed)
+        self.printer.invoke_shutdown.assert_not_called()
+
+    def test_default_still_dry(self):
+        self.run_file('M3 S500\nG1 X20 F600\nM4 S100\nG1 X30', 'LASER_ARM')
+        self.assertEqual(self.laser.file_state, 'complete')
+        self.th.trapq_append.assert_not_called()
+        self.pin.set_pwm.assert_not_called()
+        with self.assertRaisesRegex(gcode.CommandError, 'Stationary'):
+            self.run_cmd('LASER_ARM PWM=1')
+
+    def test_unhomed_or_invalid_config(self):
+        self.th.kin.limits[0] = (1., -1.)
+        with self.assertRaisesRegex(gcode.CommandError, 'Home X and Y'):
+            self.run_cmd('LASER_ARM MOTION=1')
+        self.path.write_text(self.data.replace('enable_pwm: True', ''))
+        with self.assertRaisesRegex(configfile.error, 'enable_pwm'):
+            self.boot()
+
+    def test_invalid_motion(self):
+        for line in ('G1 X300', 'G1 X10.001', 'M4 S200', 'G1 Z0', 'G1 E1',
+                     'G1 Y30 F1'):
+            self.run_cmd('LASER_ARM MOTION=1\nM3 S500')
+            with self.assertRaises(gcode.CommandError, msg=line):
+                self.run_cmd(line)
+            self.assertEqual(self.laser.state, 'fault')
+            self.advance(self.reactor.monotonic() + 1.)
+            self.run_cmd('RESET_MACHINE_FAULT')
+        self.th.trapq_append.assert_not_called()
+        self.pin.set_pwm.assert_not_called()
+
+    def test_mid_move_stop(self):
+        self.run_cmd('LASER_ARM MOTION=1\nM3 S500\nG1 X20\nM5')
+        self.printer.invoke_shutdown.assert_called_once()
+        self.assertEqual(self.laser.state, 'fault')
+        self.assertFalse(self.laser.motion_armed)
+
+    def test_cancel_before_start(self):
+        self.run_cmd('LASER_ARM MOTION=1\nM3 S400\nG1 Y30\nCANCEL_PRINT')
+        self.printer.invoke_shutdown.assert_called_once()
+        self.assertEqual(self.laser.state, 'fault')
+
+    def test_pause_during_travel_cancels_file(self):
+        def interrupt(when):
+            if self.laser.motion.end:
+                self.printer.send_event('pause_resume:pause')
+            return self.advance(when)
+        self.reactor.pause.side_effect = interrupt
+        self.run_file('M3 S400\nG0 X25\nG1 X35')
+        self.assertEqual(self.laser.file_state, 'cancelled')
+        self.assertEqual(self.th.trapq_append.call_count, 1)
+        self.pin.set_pwm.assert_not_called()
+        self.printer.invoke_shutdown.assert_not_called()
+
+    def test_queued_watchdog_refresh(self):
+        # Run the real queued driver with a simulated sync emitter.
+        pin = pwm_tool.MCU_queued_pwm.__new__(pwm_tool.MCU_queued_pwm)
+        pin._mcu = self.mcu
+        self.mcu.print_time_to_clock.side_effect = lambda t: round(t * 1.e6)
+        self.mcu.clock_to_print_time.side_effect = lambda c: c / 1.e6
+        pin._duration_ticks = 500000
+        pin._pwm_max, pin._invert = 1000, False
+        pin._last_clock = pin._last_value = pin._default_value = 0
+        pin._set_cmd_tag, pin._oid = 1, 2
+        pin._syncemitter, pin._syncemitter_queue_msg = Mock(), Mock()
+        pin._motion_queuing = self.th.motion_queuing
+        self.laser.pwm.pin = pin
+        self.run_file('M3 S300\nG1 X30 F600')
+        events = [call.args[2] for call in
+                  pin._syncemitter_queue_msg.call_args_list]
+        self.assertEqual([e[3] for e in events], [300] * 5 + [0])
+        self.assertEqual(events[0][2], 100250000)
+        self.assertEqual(events[-1][2], 102270000)
+        for prev, cur in zip(events, events[1:]):
+            self.assertLessEqual(cur[2] - prev[2], 500000)
+
+    def test_interlock_interrupts_file(self):
+        def interrupt(when):
+            if self.laser.motion.duty:
+                self.laser._interlock_changed(when, False)
+            return self.advance(when)
+        self.reactor.pause.side_effect = interrupt
+        self.run_file('M3 S500\nG1 X20\nG1 X30')
+        self.printer.invoke_shutdown.assert_called_once()
+        self.assertEqual(self.laser.file_state, 'error')
+        self.assertEqual(self.th.trapq_append.call_count, 1)
+
+    def test_queue_failure(self):
+        self.pin.set_pwm.side_effect = [None, IOError('lost connection')]
+        self.run_file('M3 S250\nG1 X20\nG1 X30')
+        self.printer.invoke_shutdown.assert_called_once()
+        self.assertEqual(self.laser.state, 'fault')
+        self.assertEqual(self.th.trapq_append.call_count, 1)
+
+    def test_missed_schedule(self):
+        self.th.trapq_append.side_effect = lambda *args: self.advance(100.2)
+        self.run_file('M3 S250\nG1 X20\nG1 X30')
+        self.printer.invoke_shutdown.assert_called_once()
+        self.assertEqual(self.laser.state, 'fault')
+        self.pin.set_pwm.assert_not_called()

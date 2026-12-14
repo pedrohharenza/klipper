@@ -304,16 +304,16 @@ is always available):
 
 ## laser
 
-The optional [laser simulator](Config_Reference.md#laser) exposes these
+The optional [laser module](Config_Reference.md#laser) exposes these
 fields in the `laser` object, accessible in macros as `printer.laser`.
 
 - `state` is `disabled`, `idle`, `armed`, `active`, or `fault`.
-- `armed` is true while awaiting or running a simulation or PWM test.
+- `armed` is true while awaiting or running simulation, PWM or motion.
 - `arm_timeout` is the configured arming window in seconds.
 - `interlock` is `unconfigured`, `unknown`, `open`, or `closed`.
 - `simulated_power` is the estimated output fraction from 0 to 1. It is zero
   outside the active state and does not measure physical output.
-- `source` is `console` or `file` during a G-code preview, otherwise
+- `source` is `console` or `file` during a preview or motion session, otherwise
   `None`. Timed simulations have no G-code source.
 - `file_state` is `idle`, `running`, `paused`, `cancelled`, `complete`
   or `error`. Use `virtual_sdcard.progress` for the fraction read.
@@ -327,11 +327,15 @@ fields in the `laser` object, accessible in macros as `printer.laser`.
 - `last_move` is `None` before the first move, then a dictionary containing
   `command`, `position`, `duration`, mean `speed`, mean `power` and `mode`.
   Move history stays available until the next preview starts.
-- `simulation` is false only while a physical PWM test is armed or active.
+- `simulation` is false while a PWM test or motion session is armed or active.
+- `motion_sync_enabled` indicates that the queued PWM driver is configured.
+- `motion_armed` is true when real XY motion and synchronized PWM are
+  authorized. During this session `moving` and `pwm_duty` follow the
+  scheduled segment on the MCU clock. Preview fields remain estimates.
 - `pwm_enabled` indicates that the shared output is configured for testing.
 - `pwm_duty` is the last requested duty fraction from 0 to 1. The controller
   cannot measure the electrical output. Preview fields such as `power_mode`
-  and `s_value` stay at their idle values during a PWM test.
+  and `s_value` stay at their idle values during a stationary PWM test.
 - `fault` is the latched fault description or `None`.
 
 ## led

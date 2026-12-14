@@ -946,7 +946,39 @@ The host schedules off after 250 ms. M5, LASER_OFF and LASER_DISARM
 request an earlier stop. Scheduled transitions have latency and cannot
 retract an already queued pulse. A missed off update triggers the MCU's
 500 ms output watchdog and shutdown. Verify actual timing and levels
-independently. No G-code file can request PWM through the preview worker.
+independently. Stationary tests are unavailable with motion sync enabled.
+
+#### Synchronized laser motion
+
+**Experimental, with real XY movement and physical PWM. Keep the laser
+disconnected.** In the laser profile, enable both `enable_pwm` and
+`enable_motion_sync` in [laser](Config_Reference.md#laser). Restart,
+check clearance, home X and Y and wait for idle. Ordinary `LASER_ARM`
+and the Mainsail `ARM_LASER` macro still select simulation.
+
+Use `LASER_ARM MOTION=1` to authorize one motion session. Check
+`GET_LASER_STATUS` for `motion_armed=True`. Start a reviewed file from
+Mainsail within the arming window or issue individual console commands.
+File lines are validated as they run. An invalid line can occur after
+earlier moves have already run. Start files at byte zero.
+
+- Coordinates start at the current machine XY position in absolute mm.
+  G90, G91 and G92 apply within the session. Z and extrusion are excluded.
+  The planner checks machine limits. Check the path for obstacles separately.
+- M3 selects constant power without energizing the pin at rest. S divided
+  by `s_max` sets the duty for a moving G1. Each powered segment queues
+  an on event at the planned start and zero at the planned end. Long moves
+  refresh the MCU watchdog. G0, S0 and zero-distance moves stay off.
+  M4 is rejected. A file M5 clears power until another M3.
+- Each move starts and ends at rest. Files wait between segments. Allow
+  a console move to finish before the next command. Split segments longer
+  than 60 seconds. Powered moves must span at least one step. Timing follows
+  planned motion and cannot detect missed steps or a stalled axis.
+- Console M5, LASER_OFF, disarming, pause and cancellation end the session.
+  Physical jobs cannot resume. An unpowered move already queued can finish.
+  Interrupting queued or active powered motion, including an interlock
+  opening or a command error, requests Klipper shutdown to clear pending
+  output. Resolve the cause, restart and rehome after shutdown.
 
 #### LASER_DISARM
 

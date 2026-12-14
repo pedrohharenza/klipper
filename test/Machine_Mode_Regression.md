@@ -21,6 +21,7 @@ unittest result and process exit code.
 | `test_conditional_config.py` | Include selection, calibration retention, endstops and shared pin conflicts |
 | `test_laser_gcode.py` | M3/M4/M5, S scaling, virtual XY moves, file isolation, pause, cancellation, faults and printer dispatch |
 | `test_laser_pwm.py` | PWM ownership, arming, duty, timeout, interruptions and preview isolation |
+| `test_laser_motion.py` | Planner timing, queued PWM, watchdog refresh, travel, file execution and interruptions |
 
 The [Build test workflow](../.github/workflows/build-test.yaml) runs
 the host suite in the `machine-mode` job on pushes and pull requests.
@@ -31,13 +32,14 @@ repeat the laser startup cases with
 ```sh
 ci_build/python-env/bin/python scripts/test_klippy.py -d ci_build/dict \
     test/klippy/conditional_laser.test test/klippy/conditional_laser_conflict.test \
-    test/klippy/laser_pwm.test
+    test/klippy/laser_pwm.test test/klippy/laser_motion.test
 ```
 
 The first case must start and accept XY motion. The second deliberately
 assigns the fan to reserved PC0 and must fail startup. The host suite
 checks the rejection reason. Keep the conflict fixture off the printer.
 The third case initializes the PWM driver and runs a dry preview.
+The fourth does the same with the queued motion driver.
 
 ## Pi Zero 2 W and Ender 3 S1 Pro checklist
 
@@ -92,6 +94,12 @@ throughout. Software tests cannot verify the electrical state of PC0.
       Verify previews never pulse, then measure duty, frequency and duration
       of a single test. Check stop latency, emergency shutdown and host loss.
       Restore the default disabled setting and restart after testing.
+- [ ] With the module still disconnected, follow the
+      [motion test procedure](../docs/G-Codes.md#synchronized-laser-motion).
+      Check actual XY travel and compare PC0 to the step signals. Verify
+      idle, G0, M5 and move completion leave PWM off. Check a move longer
+      than 500 ms. Verify interruption during a powered move requests
+      shutdown and clears queued output. Restore both defaults afterward.
 - [ ] Stage printer mode, power off and restore the Sprite and CR Touch.
       Verify printer startup, saved calibration and normal cooling again.
       If recovery is needed, restore the matching hardware and backed-up
