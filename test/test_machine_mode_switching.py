@@ -42,7 +42,7 @@ class ModeFixture(unittest.TestCase):
         self.th.check_busy.return_value = (0., 1., True)
         self.th.get_position.return_value = [0.] * 4
         self.objects = {'toolhead': self.th, 'stepper_enable': Mock(),
-                        'fan': Mock()}
+                        'fan': Mock(), 'buttons': Mock()}
         printer.lookup_object = self.objects.get
         printer.lookup_objects.side_effect = self.objects.items
         printer.load_object.side_effect = lambda cfg, key: self.objects[key]
@@ -235,11 +235,16 @@ class LaserTest(ModeFixture):
         status = self.objects['laser'].get_status(100.)
         self.assertTrue(status['simulation'])
         self.assertEqual(status['state'], state)
+        self.assertEqual(status['armed'], state in ('armed', 'active'))
         self.assertEqual(status['simulated_power'], power)
         self.assertEqual(bool(status['fault']), state == 'fault')
 
     def test_timed_simulation(self):
         self.check_state('idle')
+        with self.assertRaisesRegex(gcode.CommandError, 'armed'):
+            self.run_cmd('LASER_SIMULATE POWER=1')
+        self.run_cmd('LASER_ARM')
+        self.check_state('armed')
         self.run_cmd('LASER_SIMULATE POWER=0.25 DURATION=2')
         self.check_state('active', .25)
         timer = self.reactor.register_timer.return_value
@@ -256,29 +261,35 @@ class LaserTest(ModeFixture):
         for params in ('POWER=0', 'POWER=-1', 'POWER=1.1', 'POWER=nan',
                        'POWER=1 DURATION=inf', 'POWER=1 DURATION=11',
                        'POWER=1 DURATION=0', 'DURATION=1'):
+            self.run_cmd('LASER_ARM')
             with self.assertRaises(gcode.CommandError):
                 self.run_cmd('LASER_SIMULATE ' + params)
             self.check_state('idle')
+        self.run_cmd('LASER_ARM')
         self.th.check_busy.return_value = (2., 1., True)
         with self.assertRaisesRegex(gcode.CommandError, 'movement'):
             self.run_cmd('LASER_SIMULATE POWER=1')
         self.check_state('idle')
 
     def test_interruptions(self):
-        for cmd in ('LASER_OFF', 'CANCEL_PRINT', 'FOCUS_UP'):
+        for cmd in ('LASER_OFF', 'LASER_DISARM', 'CANCEL_PRINT', 'FOCUS_UP'):
+            self.run_cmd('LASER_ARM')
             self.run_cmd('LASER_SIMULATE POWER=1')
             self.run_cmd(cmd)
             self.check_state('idle')
         for event in ('homing:homing_move_begin', 'virtual_sdcard:start',
                       'toolhead:sync_print_time', 'idle_timeout:idle'):
+            self.run_cmd('LASER_ARM')
             self.run_cmd('LASER_SIMULATE POWER=1')
             self.printer.send_event(event)
             self.check_state('idle')
+        self.run_cmd('LASER_ARM')
         self.run_cmd('LASER_SIMULATE POWER=1')
         self.objects['pause_resume'].send_pause_command()
         self.check_state('idle')
 
     def test_command_fault(self):
+        self.run_cmd('LASER_ARM')
         self.run_cmd('LASER_SIMULATE POWER=1')
         with self.assertRaises(gcode.CommandError):
             self.run_cmd('SET_MACHINE_MODE MODE=invalid')
@@ -286,28 +297,105 @@ class LaserTest(ModeFixture):
         self.check_state('fault')
         with self.assertRaisesRegex(gcode.CommandError, 'fault'):
             self.run_cmd('LASER_SIMULATE POWER=1')
-        self.boot()
+        self.run_cmd('RESET_MACHINE_FAULT')
         self.check_state('idle')
 
     def test_shutdown(self):
+        self.run_cmd('LASER_ARM')
         self.run_cmd('LASER_SIMULATE POWER=1')
         self.printer.send_event('klippy:shutdown')
         self.printer.send_event('klippy:disconnect')
         self.check_state('fault')
 
-    def test_printer_mode(self):
+    def test_pending_change_and_cancel(self):
+        self.run_cmd('LASER_ARM')
         self.run_cmd('LASER_SIMULATE POWER=1')
         self.run_cmd('PRINTER_MODE')
         self.check_state('disabled')
+        self.run_cmd('GET_MACHINE_SAFETY')
+        self.run_cmd('LASER_DISARM')
+        with self.assertRaisesRegex(gcode.CommandError, 'Tool change pending'):
+            self.run_cmd('LASER_ARM')
         with self.assertRaisesRegex(gcode.CommandError, 'Tool change pending'):
             self.run_cmd('FOCUS_UP')
         self.run_cmd('CANCEL_TOOL_CHANGE')
         self.check_state('idle')
+
+    def test_printer_mode(self):
         self.run_cmd('PRINTER_MODE')
         self.boot()
         with self.assertRaisesRegex(gcode.CommandError, 'disabled'):
+            self.run_cmd('LASER_ARM')
+        with self.assertRaisesRegex(gcode.CommandError, 'disabled'):
             self.run_cmd('LASER_SIMULATE POWER=1')
         self.check_state('disabled')
+
+    def test_safety_macros(self):
+        sample = ROOT / 'config/ender3-s1-pro-modes/laser-mode.cfg'
+        macros = sample.read_text().split('[laser]', 1)[1]
+        self.path.write_text(self.path.read_text().replace(
+            '[laser]', '[laser]' + macros))
+        self.boot()
+        self.printer.get_reactor().monotonic.return_value = 100.
+        self.run_cmd('ARM_LASER')
+        self.check_state('armed')
+        self.gc.respond_info = Mock()
+        self.run_cmd('SAFETY_STATUS')
+        self.assertIn('state=armed', self.gc.respond_info.call_args[0][0])
+        self.run_cmd('DISARM_LASER')
+        self.check_state('idle')
+
+    def test_arm_timeout(self):
+        self.run_cmd('LASER_ARM')
+        timer = self.reactor.register_timer.return_value
+        self.reactor.update_timer.assert_called_with(timer, 160.)
+        expire = self.reactor.register_timer.call_args[0][0]
+        self.assertEqual(expire(160.), self.reactor.NEVER)
+        self.check_state('idle')
+        self.run_cmd('LASER_ARM')
+        self.reactor.monotonic.return_value = 160.
+        with self.assertRaisesRegex(gcode.CommandError, 'expired'):
+            self.run_cmd('LASER_SIMULATE POWER=1')
+        self.check_state('idle')
+
+    def test_invalid_arm_timeout(self):
+        data = self.path.read_text()
+        for value in ('0', '-1', 'nan', 'inf'):
+            self.path.write_text(data.replace(
+                '[laser]', '[laser]\narm_timeout: ' + value))
+            with self.assertRaisesRegex(configfile.error, 'arm_timeout'):
+                self.boot()
+
+    def test_disarm_on_restart(self):
+        self.run_cmd('LASER_ARM')
+        self.printer.send_event('gcode:request_restart', 100.)
+        self.check_state('disabled')
+        self.boot()
+        self.check_state('idle')
+
+    def test_interlock(self):
+        self.path.write_text(self.path.read_text().replace(
+            '[laser]', '[laser]\ninterlock_pin: test_input'))
+        self.boot()
+        self.printer.get_reactor().monotonic.return_value = 100.
+        args = self.objects['buttons'].register_buttons.call_args[0]
+        self.assertEqual(args[0], ['test_input'])
+        changed = args[1]
+        with self.assertRaisesRegex(gcode.CommandError, 'unknown'):
+            self.run_cmd('LASER_ARM')
+        changed(100., True)
+        for active in (False, True):
+            self.run_cmd('LASER_ARM')
+            if active:
+                self.run_cmd('LASER_SIMULATE POWER=1')
+            changed(101., False)
+            self.check_state('fault')
+            with self.assertRaisesRegex(gcode.CommandError, 'open'):
+                self.run_cmd('RESET_MACHINE_FAULT')
+            changed(102., True)
+            self.check_state('fault')
+            self.run_cmd('RESET_MACHINE_FAULT')
+            self.check_state('idle')
 
     def test_reject_physical_pin(self):
         self.path.write_text(self.path.read_text().replace(

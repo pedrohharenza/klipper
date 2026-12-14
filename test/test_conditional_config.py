@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'klippy'))
-import configfile, gcode, stepper
+import configfile, gcode, pins, stepper
 from extras import machine_mode
 
 
@@ -48,11 +48,27 @@ class ConditionalTest(unittest.TestCase):
             for key, value in stock.fileconfig.items(section):
                 self.assertEqual(printer.fileconfig.get(section, key), value)
         self.assertFalse(printer.has_section('laser'))
+        ppins = self.objects['pins'] = pins.PrinterPins()
+        ppins.register_chip('mcu', Mock())
+        machine_mode.load_config(printer.getsection('machine_mode'))
+        fan = printer.getsection('heater_fan hotend_fan').get('pin')
+        cmd = 'config_pwm_out pin=' + fan
+        self.assertEqual(ppins.get_pin_resolver('mcu').update_command(cmd), cmd)
+        self.assertFalse(printer.has_section('gcode_macro ARM_LASER'))
         laser = self.select('laser')
         self.assertEqual(set(laser.fileconfig.sections()), {
             'printer', 'machine_mode', 'mcu', 'stepper_x', 'stepper_y',
-            'stepper_z', 'pause_resume', 'laser'})
-        mode = machine_mode.load_config(laser.getsection('machine_mode'))
+            'stepper_z', 'pause_resume', 'laser', 'gcode_macro ARM_LASER',
+            'gcode_macro DISARM_LASER', 'gcode_macro SAFETY_STATUS'})
+        for name in (fan, 'FAN'):
+            ppins = self.objects['pins'] = pins.PrinterPins()
+            ppins.register_chip('mcu', Mock())
+            resolver = ppins.get_pin_resolver('mcu')
+            mode = machine_mode.load_config(laser.getsection('machine_mode'))
+            ppins.allow_multi_use_pin(fan)
+            resolver.alias_pin('FAN', fan)
+            with self.assertRaisesRegex(pins.error, 'reserved'):
+                resolver.update_command('config_pwm_out pin=' + name)
         self.objects['machine_mode'] = mode
         self.assertEqual(mode.mode, 'laser')
         with patch.object(stepper, 'PrinterStepper', return_value=Mock()):

@@ -11,7 +11,8 @@ behavior. [Laser mode](docs/Config_Reference.md#machine_mode) restricts
 heating, extrusion, and Z homing. Z movement is disabled by default.
 Cartesian and CoreXY machines can opt into bounded manual focus
 adjustments. The optional [laser simulator](docs/Config_Reference.md#laser)
-reports timed output states without controlling hardware. Keep the laser
+requires arming before each timed simulation. The Ender profile reserves
+the shared hotend fan pin PC0 in laser mode. Keep the laser
 disconnected when testing the Ender 3 S1 Pro configuration.
 
 To prepare a toolhead change from Mainsail, follow the

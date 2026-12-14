@@ -104,6 +104,11 @@ laser Z mode. Selecting laser mode does not enable laser output.
 #mode: printer
 #   The startup machine mode. Choices are printer and laser.
 #   The default is printer.
+#shared_fan_pin:
+#   Optional physical MCU pin name, e.g. PC0 on the S1 Pro. In laser
+#   mode reserve it against MCU pin assignments even without [laser].
+#   Use the actual pin name without inversion or a board alias.
+#   Printer mode leaves the pin available for normal fan control.
 #laser_z_mode: disabled
 #   In laser mode, disabled prevents Z movement. Set relative to allow
 #   manual LASER_FOCUS adjustments on cartesian and corexy machines.
@@ -151,7 +156,7 @@ request +1 and -1 mm respectively. The `_FINE` variants request ±0.1 mm.
 ### [laser]
 
 Optional host-side output simulation for [machine_mode](#machine_mode).
-The simulator registers no MCU pins. It cannot engrave, measure optical
+The simulator drives no MCU outputs. It cannot engrave, measure optical
 power, or switch off hardware driven by another part of the configuration.
 Klipper rejects a `pin` setting in this section.
 
@@ -160,10 +165,19 @@ Add the following section to a configuration that already has
 
 ```
 [laser]
+#arm_timeout: 60
+#   Positive, finite number of seconds to start a simulation after arming.
+#interlock_pin:
+#   Optional digital input monitored in laser mode. Logical high means
+#   closed. Until a closed signal is reported, arming is blocked.
 ```
 
 The simulator stays disabled in printer mode. In laser mode it starts
-idle with zero simulated power. Use the [simulation commands](G-Codes.md#laser)
+idle and disarmed with zero simulated power. Without an interlock pin,
+the simulator permits arming and reports `unconfigured`. An open signal
+while armed or active stops the simulation and latches a fault.
+This host input only affects simulation. It cannot cut electrical power.
+Use the [simulation commands](G-Codes.md#laser)
 in the Mainsail console and inspect [laser status](Status_Reference.md#laser)
 through Moonraker. Removing the section and restarting removes the simulator.
 
@@ -173,9 +187,18 @@ Keep the Creality 5W module disconnected from the expansion port during
 these tests. The [Creality F401 firmware](https://github.com/CrealityOfficial/Ender-3S1/blob/main/Marlin/src/pins/stm32f4/pins_CREALITY_S1_F401RC.h#L1017-L1023)
 uses `PC0` for laser PWM, while the
 [Klipper S1/S1 Pro example](../config/printer-creality-ender3-s1-2021.cfg)
-assigns `PC0` to the hotend fan. That fan can still operate independently
-of the simulator. The expansion port wiring, signal polarity, and electrical
+assigns `PC0` to the hotend fan. The [fork profile](../config/ender3-s1-pro-modes/printer.cfg)
+sets `shared_fan_pin: PC0` in the common `[machine_mode]` section.
+In printer mode the automatic fan can run even during a pending tool
+change. In laser mode a conflicting MCU pin assignment prevents startup.
+The reservation does not set an electrical level or detect attached tools.
+Existing installations must copy the updated configuration or add the
+option explicitly. The expansion port wiring, signal polarity, and electrical
 requirements for the specific board revision remain unverified.
+
+The [laser profile](../config/ender3-s1-pro-modes/laser-mode.cfg) adds
+`ARM_LASER`, `DISARM_LASER`, and `SAFETY_STATUS` to Mainsail's Macros
+panel only in laser mode. The status button reports to the console.
 
 ## Common kinematic settings
 

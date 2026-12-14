@@ -869,23 +869,49 @@ These commands require the [laser simulator](Config_Reference.md#laser).
 They affect software state only. No command in this section controls
 an electrical output.
 
+#### LASER_ARM
+
+`LASER_ARM` permits one simulation in idle laser mode. Start it within
+`arm_timeout` seconds (default 60). A configured interlock must report
+closed. Arming alone leaves simulated power at zero.
+
+#### LASER_DISARM
+
+`LASER_DISARM` immediately ends any simulation and cancels arming.
+It preserves faults and is available during a pending tool change.
+
+#### GET_MACHINE_SAFETY
+
+`GET_MACHINE_SAFETY` reports mode, simulator state, interlock status,
+arming timeout and any fault.
+
+#### RESET_MACHINE_FAULT
+
+`RESET_MACHINE_FAULT` acknowledges a simulator fault after correcting
+the cause. The machine must be idle and any configured interlock closed.
+The simulator returns to idle and requires fresh arming. This command
+cannot clear a Klipper shutdown. Restarting Klipper starts a new
+disarmed session and clears the simulator's in-memory fault.
+
 #### LASER_SIMULATE
 
 `LASER_SIMULATE POWER=<fraction> [DURATION=<seconds>]` starts a timed
-simulation in idle laser mode. Power must be greater than zero and at
+simulation after `LASER_ARM`. Power must be greater than zero and at
 most 1. Duration defaults to 1 second and must be greater than zero
 and at most 10 seconds. For example, `LASER_SIMULATE POWER=0.25 DURATION=3`
 reports 25 percent simulated power for three seconds.
 
-The simulation stops on timeout, pause, cancellation, virtual SD job
-start, homing, or a focus adjustment. Restart and disconnect disable it.
+The simulator disarms after each run, on pause, cancellation, virtual SD
+job start, homing, focus adjustment, or a tool change. Restart and
+disconnect disable it. Opening a configured interlock while armed or
+active stops the simulator and latches a fault.
 A Klipper shutdown in laser mode or a command error during an active
 simulation puts the simulator in `fault` with zero power. Resolve the
-error and restart Klipper to clear the fault.
+error before using `RESET_MACHINE_FAULT` or restarting after shutdown.
 
 #### LASER_OFF
 
-`LASER_OFF` ends the current simulation immediately. It does not clear a
+`LASER_OFF` stops and disarms the simulator immediately. It does not clear a
 fault or affect any physical output.
 
 #### GET_LASER_STATUS
