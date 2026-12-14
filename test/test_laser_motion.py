@@ -5,7 +5,9 @@ from test_machine_mode_switching import ModeFixture, configfile, gcode
 from extras import pwm_tool
 
 
-class MotionTest(ModeFixture):
+class MotionFixture(ModeFixture):
+    laser_options = ''
+
     def setUp(self):
         super().setUp()
         self.data = self.path.read_text().replace(
@@ -13,7 +15,7 @@ class MotionTest(ModeFixture):
         self.data += ('[pause_resume]\n[virtual_sdcard]\npath: %s\n'
                       '[laser]\nenable_pwm: True\nenable_motion_sync: True\n'
                       % self.path.parent)
-        self.path.write_text(self.data)
+        self.path.write_text(self.data + self.laser_options)
         with patch.object(pwm_tool, 'MCU_queued_pwm') as driver:
             self.boot()
         self.pin = driver.return_value
@@ -72,6 +74,23 @@ class MotionTest(ModeFixture):
         self.run_cmd(arm + '\nSDCARD_PRINT_FILE FILENAME=xy.gcode')
         self.sd.work_handler(100.)
 
+    def queued_pin(self):
+        # Run the real queued driver with a simulated sync emitter.
+        pin = pwm_tool.MCU_queued_pwm.__new__(pwm_tool.MCU_queued_pwm)
+        pin._mcu = self.mcu
+        self.mcu.print_time_to_clock.side_effect = lambda t: round(t * 1.e6)
+        self.mcu.clock_to_print_time.side_effect = lambda c: c / 1.e6
+        pin._duration_ticks = 500000
+        pin._pwm_max, pin._invert = 1000, False
+        pin._last_clock = pin._last_value = pin._default_value = 0
+        pin._set_cmd_tag, pin._oid = 1, 2
+        pin._syncemitter, pin._syncemitter_queue_msg = Mock(), Mock()
+        pin._motion_queuing = self.th.motion_queuing
+        self.laser.pwm.pin = pin
+        return pin
+
+
+class MotionTest(MotionFixture):
     def test_actual_planner_timing(self):
         self.run_cmd('LASER_ARM MOTION=1\nM3 S500')
         self.pin.set_pwm.assert_not_called()
@@ -238,18 +257,7 @@ class MotionTest(ModeFixture):
         self.printer.invoke_shutdown.assert_not_called()
 
     def queued_events(self, program):
-        # Run the real queued driver with a simulated sync emitter.
-        pin = pwm_tool.MCU_queued_pwm.__new__(pwm_tool.MCU_queued_pwm)
-        pin._mcu = self.mcu
-        self.mcu.print_time_to_clock.side_effect = lambda t: round(t * 1.e6)
-        self.mcu.clock_to_print_time.side_effect = lambda c: c / 1.e6
-        pin._duration_ticks = 500000
-        pin._pwm_max, pin._invert = 1000, False
-        pin._last_clock = pin._last_value = pin._default_value = 0
-        pin._set_cmd_tag, pin._oid = 1, 2
-        pin._syncemitter, pin._syncemitter_queue_msg = Mock(), Mock()
-        pin._motion_queuing = self.th.motion_queuing
-        self.laser.pwm.pin = pin
+        pin = self.queued_pin()
         self.run_file(program)
         return [call.args[2] for call in
                 pin._syncemitter_queue_msg.call_args_list]
