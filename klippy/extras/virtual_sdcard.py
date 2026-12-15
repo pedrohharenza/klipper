@@ -348,15 +348,18 @@ class VirtualSD:
                 lines = []
                 partial_input = ""
         logging.info("Exiting SD card print (position %d)", self.file_position)
-        self.work_timer = None
         self.cmd_from_sd = False
         if self.preview is not None:
             self.preview.end_file()
             if self.preview.file_state == 'error':
                 error_message = self.preview.fault
             elif self.preview.file_state == 'cancelled':
+                # close() can yield to the reactor. Keep do_cancel waiting
+                # until the worker has finished clearing the file.
                 self._clear_file()
+                self.work_timer = None
                 return self.reactor.NEVER
+        self.work_timer = None
         if error_message is not None:
             self.print_stats.note_error(error_message)
         elif self.current_file is not None:
