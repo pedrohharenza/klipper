@@ -188,6 +188,25 @@ class PreviewTest(ModeFixture):
         self.assertEqual(self.sd.print_stats.state, 'cancelled')
         self.th.move.assert_not_called()
 
+    def test_cancel_waits_for_preview_close(self):
+        self.run_cmd('LASER_ARM')
+        self.load_file('M3 S100\nG1 X5\n')
+        # The executor can yield during close. A waiting do_cancel must
+        # still see the worker as active until the file has been cleared.
+        stream = self.sd.current_file
+        self.sd.current_file = Mock(wraps=stream)
+        active_during_close = []
+        def close():
+            active_during_close.append(self.sd.is_active())
+            stream.close()
+        self.sd.current_file.close.side_effect = close
+        self.reactor.pause.side_effect = self.sd.work_handler
+        self.run_cmd('CANCEL_PRINT')
+        self.assertEqual(active_during_close, [True])
+        self.assertFalse(self.sd.is_active())
+        self.assertIsNone(self.sd.current_file)
+        self.assertEqual(self.sd.print_stats.state, 'cancelled')
+
     def test_file_interlock_fault(self):
         self.configure(self.data + 'interlock_pin: input\n')
         buttons = self.objects['buttons']
