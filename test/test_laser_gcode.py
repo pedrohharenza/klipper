@@ -172,6 +172,41 @@ class PreviewTest(ModeFixture):
         self.assertEqual(self.status()['last_move']['power'], .1)
         self.th.move.assert_not_called()
 
+    def test_resume_remaining_time_on_last_move(self):
+        self.run_cmd('LASER_ARM')
+        self.load_file('G91\nM4 S500\nG1 X20 F120\n')
+        def pause_during_move(when):
+            now = self.advance(when)
+            if self.status()['moving'] and now >= deadline:
+                self.printer.send_event('pause_resume:pause')
+                self.sd.must_pause_work = True
+            return now
+        self.reactor.pause.side_effect = pause_during_move
+        remaining = 10.001
+        for seconds in (3., 2.):
+            start = self.reactor.monotonic()
+            deadline = start + seconds
+            self.sd.work_handler(start)
+            remaining -= self.reactor.monotonic() - start
+            self.assertEqual(self.status()['file_state'], 'paused')
+            self.assertAlmostEqual(self.status()['preview_resume_remaining'],
+                                   remaining)
+            self.assertEqual(self.status()['simulated_power'], 0.)
+            self.assertEqual(self.sd.file_position, self.sd.file_size)
+            self.advance(self.reactor.monotonic() + 80.)
+            self.run_cmd('LASER_ARM\nM24')
+            self.assertTrue(self.status()['moving'])
+            self.assertAlmostEqual(self.status()['simulated_power'], .5)
+        self.reactor.pause.side_effect = self.advance
+        start = self.reactor.monotonic()
+        self.sd.work_handler(start)
+        self.assertAlmostEqual(self.reactor.monotonic() - start, remaining)
+        self.assertEqual(self.status()['file_state'], 'complete')
+        self.assertIsNone(self.status()['preview_resume_remaining'])
+        self.assertEqual(self.status()['preview_position'], (20., 0.))
+        self.assertEqual(self.status()['move_count'], 1)
+        self.th.move.assert_not_called()
+
     def test_mainsail_resume_and_cancel(self):
         self.run_cmd('LASER_ARM')
         self.load_file('M3 S100\nG1 X5\n')
