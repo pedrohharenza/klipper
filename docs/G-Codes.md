@@ -877,9 +877,10 @@ The interpreter simulates XY moves and never dispatches file commands
 to the machine. Follow byte progress in `virtual_sdcard.progress` and
 inspect [laser status](Status_Reference.md#laser) for move estimates.
 
-Use `PAUSE` to disarm. The preview counts the current segment as finished.
-After checking the cause, run `LASER_ARM` and then `RESUME` to continue
-at the next line with the saved mode, coordinates, feed and S value.
+Use `PAUSE` to disarm and hold the simulated move. After checking the
+cause, run `LASER_ARM` and then `RESUME`. The preview finishes the
+remaining time on the current move before reading the next line.
+This applies only to simulation. Physical motion jobs cannot resume.
 Use `CANCEL_PRINT` to abandon the job. Seeking with M26 is disabled.
 Completion disarms even if the file omits M5.
 

@@ -264,6 +264,10 @@ class VirtualSD:
                 self.preview.end_file()
             return self.reactor.NEVER
         self.print_stats.note_start()
+        if self.preview is not None and self.preview.resume_remaining:
+            # Finish the interrupted simulation before reading the next line,
+            # even when the saved file position already points to EOF.
+            self.preview.wait_preview_move()
         gcode_mutex = self.gcode.get_mutex()
         partial_input = ""
         lines = []

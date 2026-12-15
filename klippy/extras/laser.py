@@ -37,6 +37,7 @@ class Laser:
         self.source = self.sd = None
         self.file_state = 'idle'
         self.move_end = 0.
+        self.resume_remaining = None
         self.arm_timeout = config.getfloat('arm_timeout', 60.)
         if not 0. < self.arm_timeout < float('inf'):
             raise config.error("arm_timeout must be positive and finite")
@@ -137,6 +138,8 @@ class Laser:
         if self.file_state == 'running':
             self.file_state = 'cancelled'
             self.sd.must_pause_work = True
+        if self.file_state != 'paused':
+            self.resume_remaining = None
         self.source = None
         self.move_end = 0.
         if self.state in ('armed', 'active'):
@@ -149,6 +152,8 @@ class Laser:
         return self.reactor.NEVER
     def pause_file(self):
         if self.file_state == 'running' and not self.motion_armed:
+            remaining = self.move_end - self.reactor.monotonic()
+            self.resume_remaining = max(0., remaining)
             self.file_state = 'paused'
         self._stop()
     def cancel_file(self):
@@ -210,6 +215,7 @@ class Laser:
             raise self.gcode.error("Disarm PWM before previewing")
         self._check_ready(self.gcode, 'armed', resume)
         if not resume:
+            self.resume_remaining = None
             self.program.reset()
             if self.motion_armed:
                 self.motion.begin()
@@ -334,9 +340,18 @@ class Laser:
             raise self.gcode.error("Start a new laser file from byte zero")
         self._begin('file', resume)
         self.file_state = 'running'
+        if resume and self.resume_remaining:
+            self.power = self.program.last_move['power']
+            self._refresh(self.resume_remaining)
+    def wait_preview_move(self):
+        # This is virtual time only. Never replay a line or queue motion.
+        now = self.reactor.monotonic()
+        while now < self.move_end and not self.sd.must_pause_work:
+            now = self.reactor.pause(min(self.move_end, now + .05))
     def preview_line(self, line):
         if self.source != 'file':
             raise self.gcode.error("Laser preview interrupted")
+        self.resume_remaining = None
         try:
             self._process(line)
         except self.gcode.error as e:
@@ -349,10 +364,7 @@ class Laser:
             while self.motion.busy(now) and not self.sd.must_pause_work:
                 now = self.reactor.pause(now + .025)
             return
-        # Yield during a simulated move. No motion or PWM is queued.
-        now = self.reactor.monotonic()
-        while now < self.move_end and not self.sd.must_pause_work:
-            now = self.reactor.pause(min(self.move_end, now + .05))
+        self.wait_preview_move()
     def finish_moves(self):
         if self.motion_armed and self.motion.streaming:
             self.motion.drain()
@@ -426,6 +438,7 @@ class Laser:
                 's_value': p.s if self.source else 0., 's_max': p.s_max,
                 'requested_power': requested, 'preview_speed': speed,
                 'moving': moving, 'preview_position': p.position,
+                'preview_resume_remaining': self.resume_remaining,
                 'move_count': p.moves, 'preview_duration': p.duration,
                 'last_move': p.last_move,
                 'armed': self.state in ('armed', 'active'),
