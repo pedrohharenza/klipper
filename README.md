@@ -17,7 +17,8 @@ with M3, M4, M5 and S. Arm before each run. In laser mode with
 Normal disarmed console moves can still move the machine.
 The Ender profile reserves the shared hotend fan pin PC0 in laser mode.
 An optional [PWM test](docs/G-Codes.md#laser_arm) can drive the pin
-for a short stationary measurement. It is disabled by default.
+for a short stationary measurement. It is disabled by default and requires
+matching MCU firmware with stationary pulse cancellation support.
 An experimental [motion test](docs/G-Codes.md#synchronized-laser-motion)
 can synchronize constant M3 or speed-dependent M4 power with real G1
 moves. It requires separate configuration and explicit motion arming.

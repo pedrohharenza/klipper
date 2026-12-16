@@ -175,6 +175,25 @@ command_config_laser_watchdog(uint32_t *args)
 }
 DECL_COMMAND(command_config_laser_watchdog, "config_laser_watchdog oid=%c");
 
+// Only stationary tests use this command. Their start, end and cancel
+// travel on the same ordered command queue. Leave the watchdog running.
+void
+command_laser_cancel(uint32_t *args)
+{
+    struct digital_out_s *d = oid_lookup(args[0], command_config_digital_out);
+    if (!d->watchdog)
+        shutdown("Invalid laser cancel output");
+    irq_disable();
+    sched_del_timer(&d->timer);
+    gpio_out_write(d->pin, 0);
+    d->flags = 0;
+    while (!move_queue_empty(&d->mq))
+        move_free(move_queue_pop(&d->mq));
+    irq_enable();
+    sendf("laser_cancelled oid=%c token=%u", args[0], args[1]);
+}
+DECL_COMMAND(command_laser_cancel, "laser_cancel oid=%c token=%u");
+
 void
 command_laser_heartbeat(uint32_t *args)
 {

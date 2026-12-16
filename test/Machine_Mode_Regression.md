@@ -124,7 +124,9 @@ throughout. Software tests cannot verify the electrical state of PC0.
       [PWM testing](../docs/G-Codes.md#laser_arm) and monitor the output
       with suitable test equipment. Record boot, reset and idle levels.
       Verify previews never pulse, then measure duty, frequency and duration
-      of a single test. Check stop latency, emergency shutdown and host loss.
+      of a single test. Send M3 and M5 together and check for any pulse.
+      Repeat with M5 during a pulse and measure the time to low. Check
+      for idle after acknowledgement, emergency shutdown and host loss.
       Restore the default disabled setting and restart after testing.
 - [ ] With the module still disconnected, follow the
       [motion test procedure](../docs/G-Codes.md#synchronized-laser-motion).

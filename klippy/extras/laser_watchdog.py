@@ -7,9 +7,10 @@ HOST_TIMEOUT = .400
 MCU_TIMEOUT = .500
 
 class LaserWatchdog:
-    def __init__(self, printer, pin):
+    def __init__(self, printer, pin, stationary=None):
         self.printer = printer
         self.pin = pin
+        self.stationary = stationary
         self.reactor = printer.get_reactor()
         self.mcu = pin.get_mcu()
         self.command = self.pending = self.deadline = None
@@ -24,8 +25,10 @@ class LaserWatchdog:
                 " CONFIG_WANT_LASER_WATCHDOG")
         self.oid = self.pin.get_oid()
         self.mcu.add_config_cmd("config_laser_watchdog oid=%d" % self.oid)
-        self.command = self.mcu.lookup_command(
-            fmt, cq=self.mcu.alloc_command_queue())
+        queue = self.mcu.alloc_command_queue()
+        self.command = self.mcu.lookup_command(fmt, cq=queue)
+        if self.stationary is not None:
+            self.stationary.build_commands(self.oid, queue)
         self.mcu.register_serial_response(
             self._response, "laser_heartbeat_state oid=%c clock=%u", self.oid)
     def _response(self, params):
