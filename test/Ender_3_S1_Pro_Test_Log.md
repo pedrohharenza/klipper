@@ -1,6 +1,6 @@
 # Ender 3 S1 Pro test log
 
-**Last updated 2026-12-15** · Bench sessions on December 14–15, 2026
+**Last updated 2026-12-16** · Bench sessions on December 14–16, 2026
 
 **Live engraving remains unverified. Keep the 5 W laser disconnected.**
 The scope measurements below describe the controller output with the module
@@ -89,8 +89,9 @@ retesting a different build.
 
 The host delays include HTTP and process timing. Burst lengths are not
 measurements of MCU response time. A missing trigger applies only to the
-capture settings and interval used. The M4 capture shows the start of the
-move, leaving deceleration and final cutoff unverified.
+capture settings and interval used. The December 16 capture below shows
+the full M4 burst. Only PWM was recorded, so timing relative to the last
+motor step remains unverified.
 
 ## Remaining checks
 
@@ -118,9 +119,15 @@ move, leaving deceleration and final cutoff unverified.
 - [ ] Install and validate an appropriate interlocked enclosure. Verify
   that an open interlock blocks arming, opening it during operation
   latches a fault, and closing it alone cannot resume operation.
+- [x] M4 pulses narrowed near the end of a short move and returned to baseline.
 - [ ] Compare PWM with actual step signals. Check M3 and M4 at rest,
-  M4 deceleration, speed limiting and zero output at the end of motion.
-- [ ] Check that job cancellation and restart cannot replay a buffered move.
+  speed limiting and the timing of cutoff relative to motion completion.
+- [x] December 16, 20:29 — Mainsail Pause during synchronized file motion
+  triggered the expected Klipper shutdown, `Interrupted powered laser motion`.
+  The operator confirmed that physical motion and PWM both stopped.
+  Cancel was unavailable in the UI and was not tested.
+- [ ] Confirm motion and PWM stay off through recovery. Check that job
+  cancellation and restart cannot replay a buffered move.
 - [ ] Review enclosure, eyewear rating, extraction, material suitability
   and fire precautions before a separate decision on live testing.
 
@@ -143,3 +150,5 @@ an evidence reference where available.
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-15 | Patched build listed above | Mainsail emergency stop during synchronized M3 motion | Motion stops and PWM stays low | Motion stopped. PWM burst lasted about 1.4 s total, with no later pulses observed. | Functional stop passed. Stop latency unmeasured. |
 | 2026-12-15 | Patched build listed above | Klippy suspended for 2 s during motion | MCU watchdog shutdown | Movement stopped. PWM burst about 250 ms total. Last deadline 2622690064, shutdown clock 2622690215. | Passed. MCU logged shutdown 151 ticks (1.8 µs at 84 MHz) after its deadline. Electrical cutoff latency unmeasured. |
+| 2026-12-16 | Version not rechecked | M4 S500, 0.4 mm at F1200, 5 ms/div, 2 V/div | 30 ms at 2,000 mm/s² | About 30 pulses over six divisions. Narrower pulses at both ends, then low for the rest of the capture. | Qualitative ramp and cutoff passed. Fluke 124 single-shot photo. |
+| 2026-12-16 | Version not rechecked | `laser-motion-test.gcode`, 500 ms/div, 2 V/div | Three 10 mm G1 bursts with a longer gap for G0 travel | Three bursts of about 0.5 s each. Low intervals about 0.35 s and 1.6 s. | Pattern matched. Klipper reported complete, 5 moves, 4.05 s, idle, disarmed, zero duty and no fault. Scope capture ended before the full return. |
