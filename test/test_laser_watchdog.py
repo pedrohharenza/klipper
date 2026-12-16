@@ -38,7 +38,7 @@ class HeartbeatTest(ModeFixture):
     def test_requires_matching_firmware(self):
         self.mcu.add_config_cmd.assert_called_once_with(
             'config_laser_watchdog oid=7')
-        self.mcu.register_serial_response.assert_called_once_with(
+        self.mcu.register_serial_response.assert_any_call(
             self.guard._response, 'laser_heartbeat_state oid=%c clock=%u', 7)
         self.mcu.try_lookup_command.return_value = None
         with self.assertRaisesRegex(configfile.error, 'WANT_LASER_WATCHDOG'):
@@ -141,8 +141,9 @@ class NativeWatchdogTest(unittest.TestCase):
                 command = ['cl', '/nologo', '/std:c11', '/I.', str(source)]
                 program = root / 'laser_watchdog.exe'
             elif shutil.which('cc'):
-                command = ['cc', '-std=c11', '-I.', str(source)]
-                program = root / 'a.out'
+                program = root / 'laser_watchdog.exe'
+                command = ['cc', '-std=c11', '-I.', str(source),
+                           '-o', str(program)]
             else:
                 self.skipTest('Requires cc or a Visual Studio developer shell')
             subprocess.run(command, cwd=tmp, check=True)

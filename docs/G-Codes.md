@@ -946,11 +946,16 @@ duty to S divided by `s_max`. For example, with `s_max: 1000`, `M3 S250`
 requests 25% duty. Zero disarms. M4, standalone S, motion and previews
 are rejected during PWM arming. Each test requires fresh arming.
 
-The host schedules off after 250 ms. M5, LASER_OFF and LASER_DISARM
-request an earlier stop. Scheduled transitions have latency and cannot
-retract an already queued pulse. A missed off update triggers the MCU's
-500 ms output watchdog and shutdown. Verify actual timing and levels
-independently. Stationary tests are unavailable with motion sync enabled.
+The host queues both edges of the 250 ms test together. M5, LASER_OFF
+and LASER_DISARM send a cancellation on the same command queue. When
+the MCU handles it, it drives the output low and removes pending edges.
+A cancellation received before the scheduled start prevents the pulse.
+Transport latency still applies. M5 provides no emergency stop guarantee.
+
+After an early stop or the normal end, Klipper reports `stopping` until
+the MCU acknowledges cancellation. A missing acknowledgement after
+500 ms requests shutdown. Verify actual timing and levels independently.
+Stationary tests are unavailable with motion sync enabled.
 
 #### Synchronized laser motion
 

@@ -164,6 +164,8 @@ flash this fork's MCU firmware with **Support laser host watchdog**
 (`CONFIG_WANT_LASER_WATCHDOG=y`). This option defaults on for STM32F401.
 Keep your existing board, bootloader and communication settings. Laser
 mode with `enable_pwm: True` rejects firmware missing the heartbeat command.
+Stationary PWM also requires the MCU's `laser_cancel` command. Rebuild
+and flash matching firmware before enabling stationary tests.
 Printer mode and simulation with PWM disabled do not use the watchdog.
 
 Add the following section to a configuration that already has

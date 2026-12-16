@@ -307,7 +307,9 @@ is always available):
 The optional [laser module](Config_Reference.md#laser) exposes these
 fields in the `laser` object, accessible in macros as `printer.laser`.
 
-- `state` is `disabled`, `idle`, `armed`, `active`, or `fault`.
+- `state` is `disabled`, `idle`, `armed`, `active`, `stopping`, or `fault`.
+  While `stopping`, a stationary test is awaiting MCU confirmation.
+  Arming is blocked and `pwm_duty` retains the last requested test duty.
 - `armed` is true while awaiting or running simulation, PWM or motion.
 - `arm_timeout` is the configured arming window in seconds.
 - `interlock` is `unconfigured`, `unknown`, `open`, or `closed`.
@@ -333,7 +335,8 @@ fields in the `laser` object, accessible in macros as `printer.laser`.
 - `last_move` is `None` before the first move, then a dictionary containing
   `command`, `position`, `duration`, mean `speed`, mean `power` and `mode`.
   Move history stays available until the next preview starts.
-- `simulation` is false while a PWM test or motion session is armed or active.
+- `simulation` is false while a PWM test or motion session is armed or active
+  and while stationary cancellation is awaiting confirmation.
 - `motion_sync_enabled` indicates that the queued PWM driver is configured.
 - `continuous_motion` reports whether powered file moves may share lookahead.
   File progress, S, mode and position can reflect lines already read ahead.

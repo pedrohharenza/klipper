@@ -91,6 +91,8 @@ class ModeFixture(unittest.TestCase):
             pin.get_oid.return_value = 7
             mcu = pin.get_mcu()
             mcu.print_time_to_clock.side_effect = lambda t: round(t * 1.e6)
+            mcu.seconds_to_clock.side_effect = mcu.print_time_to_clock.side_effect
+            mcu.lookup_command.side_effect = lambda fmt, cq: Mock()
             mcu.register_config_callback.call_args.args[0]()
         send('klippy:connect')
         send('klippy:ready')

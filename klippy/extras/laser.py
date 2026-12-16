@@ -7,24 +7,68 @@ PWM_DURATION = .250
 PWM_WATCHDOG = .500
 
 class LaserPWM:
-    def __init__(self, config, machine, cycle, queued):
+    def __init__(self, config, machine, cycle, queued, laser):
+        self.laser = laser
         self.cycle = cycle
         self.pin = machine.setup_laser_pwm(config, queued)
         self.pin.setup_cycle_time(cycle)
         self.pin.setup_start_value(0., 0.)
         self.pin.setup_max_duration(PWM_WATCHDOG)
         self.mcu = self.pin.get_mcu()
-        self.next_time = self.duty = self.off_time = 0.
-    def set_duty(self, now, duty):
+        self.duty = 0.
+        self.token = 0
+        self.stopping = False
+    def build_commands(self, oid, queue):
+        fmt = "laser_cancel oid=%c token=%u"
+        if self.mcu.try_lookup_command(fmt) is None:
+            raise self.laser.printer.config_error(
+                "Stationary PWM requires MCU firmware with laser_cancel")
+        self.oid = oid
+        # The PWM pin already reserves one slot. We queue two edges.
+        self.mcu.request_move_queue_slot()
+        self.cancel_cmd = self.mcu.lookup_command(fmt, cq=queue)
+        self.output_cmd = self.mcu.lookup_command(
+            "queue_digital_out oid=%c clock=%u on_ticks=%u", cq=queue)
+        self.mcu.register_serial_response(
+            self._response, "laser_cancelled oid=%c token=%u", oid)
+        self.timeout = self.laser.reactor.register_timer(self._timeout)
+    def start(self, now, duty):
+        # Send both edges up front. No future minclock may hold a cancel
+        # behind the scheduled start or end of the pulse.
         delay = self.mcu.min_schedule_time()
-        when = max(self.next_time, self.mcu.estimated_print_time(now + delay))
-        self.next_time = when + delay
+        when = self.mcu.estimated_print_time(now + delay)
+        start = self.mcu.print_time_to_clock(when)
+        ticks = int(self.mcu.seconds_to_clock(self.cycle) * duty + .5)
+        end = start + self.mcu.seconds_to_clock(PWM_DURATION)
         self.duty = duty
-        if not duty:
-            self.off_time = when
-        self.pin.set_pwm(when, duty)
-    def test_pending(self, now):
-        return self.duty or self.off_time > self.mcu.estimated_print_time(now)
+        self.output_cmd.send([self.oid, start, ticks])
+        self.output_cmd.send([self.oid, end, 0])
+        return now + delay + PWM_DURATION
+    def cancel(self):
+        if self.stopping:
+            return
+        self.stopping = True
+        self.token = (self.token + 1) & 0xffffffff
+        reactor = self.laser.reactor
+        reactor.update_timer(self.timeout, reactor.monotonic() + PWM_WATCHDOG)
+        self.cancel_cmd.send([self.oid, self.token])
+    def _response(self, params):
+        token = params['token']
+        self.laser.reactor.register_async_callback(
+            lambda eventtime: self._ack(token))
+    def _ack(self, token):
+        if not self.stopping or token != self.token:
+            return
+        self.stopping = False
+        self.duty = 0.
+        reactor = self.laser.reactor
+        reactor.update_timer(self.timeout, reactor.NEVER)
+        if self.laser.state == 'stopping':
+            self.laser.state = 'idle'
+    def _timeout(self, eventtime):
+        if self.stopping:
+            self.laser.printer.invoke_shutdown("Laser stop not confirmed")
+        return self.laser.reactor.NEVER
 
 class Laser:
     def __init__(self, config):
@@ -66,8 +110,9 @@ class Laser:
         if sync and not enabled:
             raise config.error("enable_motion_sync requires enable_pwm")
         if enabled and self.machine.mode == 'laser':
-            self.pwm = LaserPWM(config, self.machine, cycle, sync)
-            self.watchdog = laser_watchdog.LaserWatchdog(printer, self.pwm.pin)
+            self.pwm = LaserPWM(config, self.machine, cycle, sync, self)
+            self.watchdog = laser_watchdog.LaserWatchdog(
+                printer, self.pwm.pin, None if sync else self.pwm)
             if sync:
                 if self.machine.kin not in ('cartesian', 'corexy'):
                     raise config.error("Laser motion requires cartesian"
@@ -113,7 +158,9 @@ class Laser:
                                    desc=getattr(self, 'cmd_' + cmd + '_help'))
     def _ready(self):
         if self.machine.mode == 'laser' and self.state == 'disabled':
-            self.state = 'idle'
+            self.state = self._disarmed_state()
+    def _disarmed_state(self):
+        return 'stopping' if self.pwm and self.pwm.stopping else 'idle'
     def _sync(self, *args):
         if not (self.motion_armed and (self.motion.planning
                                       or self.motion.pending)):
@@ -129,9 +176,10 @@ class Laser:
             # MCU shutdown already forces the configured default.
             if self.printer.is_shutdown():
                 self.pwm.duty = 0.
+                self.pwm.stopping = False
             else:
                 try:
-                    self.pwm.set_duty(self.reactor.monotonic(), 0.)
+                    self.pwm.cancel()
                 except Exception:
                     self.printer.invoke_shutdown("Unable to stop laser PWM")
                     return
@@ -145,7 +193,7 @@ class Laser:
         if self.state in ('armed', 'active'):
             self.arm_deadline = None
             self.power = 0.
-            self.state = 'idle'
+            self.state = self._disarmed_state()
             self.reactor.update_timer(self.timer, self.reactor.NEVER)
     def _expire(self, eventtime):
         self._stop()
@@ -172,10 +220,10 @@ class Laser:
         self.fault = reason
         self.state = 'fault'
         if (self.pwm and not self.printer.is_shutdown()
-            and self.pwm.test_pending(self.reactor.monotonic())):
+            and self.pwm.duty):
             self.printer.invoke_shutdown(reason)
     def _shutdown(self):
-        if self.state in ('active', 'armed', 'idle'):
+        if self.state in ('active', 'armed', 'idle', 'stopping'):
             self._set_fault('Klipper shutdown')
     def _analyze_shutdown(self, msg, details):
         if self.fault == 'Klipper shutdown':
@@ -188,10 +236,11 @@ class Laser:
     def _interlock_changed(self, eventtime, closed):
         self.interlock = 'closed' if closed else 'open'
         if not closed and (self.state in ('armed', 'active')
-                           or (self.pwm and self.pwm.test_pending(eventtime))):
+                           or (self.pwm and self.pwm.duty)):
             self._set_fault('Interlock opened')
     def _check_ready(self, gcmd, required, allow_paused=False):
         if (self.state != required or self.machine.mode != 'laser'
+            or (self.pwm and self.pwm.stopping)
             or self.machine.pending_mode is not None
             or self.printer.is_shutdown()):
             raise gcmd.error("Expected %s laser (state: %s)"
@@ -312,11 +361,13 @@ class Laser:
             self._stop()
             return
         now = self.reactor.monotonic()
-        if self.pwm.mcu.estimated_print_time(now) < self.pwm.next_time:
-            raise gcmd.error("Wait for the previous PWM test to finish")
         self.state = 'active'
-        self.reactor.update_timer(self.timer, now + PWM_DURATION)
-        self.pwm.set_duty(now, params['S'] / self.program.s_max)
+        try:
+            end = self.pwm.start(now, params['S'] / self.program.s_max)
+        except Exception:
+            self.printer.invoke_shutdown("Unable to schedule laser PWM")
+            raise gcmd.error("Unable to schedule laser PWM")
+        self.reactor.update_timer(self.timer, end)
     def _console(self, gcmd):
         if gcmd.get_command() in ('M5', 'M05'):
             self._stop()
@@ -406,9 +457,12 @@ class Laser:
         self.fault = None
         self.state = 'idle'
         self.cmd_GET_MACHINE_SAFETY(gcmd)
+    def _simulation(self):
+        return not (self.pwm_armed or self.motion_armed
+                    or (self.pwm and self.pwm.stopping))
     cmd_GET_MACHINE_SAFETY_help = "Report laser safety status"
     def cmd_GET_MACHINE_SAFETY(self, gcmd):
-        simulation = not (self.pwm_armed or self.motion_armed)
+        simulation = self._simulation()
         gcmd.respond_info("simulation=%s motion_armed=%s"
                           " mode=%s state=%s interlock=%s"
                           " arm_timeout=%g host_watchdog=%s fault=%s"
@@ -444,7 +498,7 @@ class Laser:
                 'armed': self.state in ('armed', 'active'),
                 'arm_timeout': self.arm_timeout, 'interlock': self.interlock,
                 'host_watchdog': self._watchdog_status(),
-                'simulation': not (self.pwm_armed or self.motion_armed),
+                'simulation': self._simulation(),
                 'motion_sync_enabled': self.motion is not None,
                 'continuous_motion': bool(self.motion and
                                           self.motion.continuous),

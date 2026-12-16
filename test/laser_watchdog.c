@@ -38,10 +38,11 @@ static struct gpio_out gpio_out_setup(int pin, int value) {
 #include "../src/gpiocmds.c"
 
 static struct digital_out_s output;
-static struct digital_move moves[8];
-static int used;
+static struct digital_move moves[16];
+static int used, freed;
+static struct timer *removed;
 void sched_add_timer(struct timer *t) {}
-void sched_del_timer(struct timer *t) {}
+void sched_del_timer(struct timer *t) { removed = t; }
 void *alloc_chunk(size_t size) { return calloc(1, size); }
 void *oid_alloc(uint8_t id, void *type, uint16_t size) { return &output; }
 void *oid_lookup(uint8_t id, void *type) { return &output; }
@@ -49,7 +50,7 @@ void *oid_next(uint8_t *id, void *type) {
     return ++*id ? NULL : &output;
 }
 void *move_alloc(void) { return &moves[used++]; }
-void move_free(void *m) {}
+void move_free(void *m) { freed++; }
 void move_queue_setup(struct move_queue_head *q, int size) {}
 void move_queue_clear(struct move_queue_head *q) { q->first = q->last = NULL; }
 int move_queue_empty(struct move_queue_head *q) { return !q->first; }
@@ -81,7 +82,8 @@ struct move_node *move_queue_pop(struct move_queue_head *q) {
         abort();                                \
     }                                           \
     digital_out_shutdown();                     \
-    assert(!level && !output.watchdog->active); \
+    assert(!level);                             \
+    assert(!output.watchdog || !output.watchdog->active); \
     assert(move_queue_empty(&output.mq));       \
 } while (0)
 
@@ -104,13 +106,34 @@ int main(void) {
     digital_load_event(&output.timer);
     assert(level);
     digital_out_shutdown();
+    uint32_t cancel[] = { 7, 42 };
+    EXPECT_SHUTDOWN(command_laser_cancel(cancel), "Invalid laser cancel output");
     command_config_laser_watchdog(config);
     struct timer *expiry = &output.watchdog->timer;
     queue(200, 500);
     EXPECT_SHUTDOWN(digital_load_event(&output.timer),
                     "Laser output without host heartbeat");
     heartbeat(500000);
+    // Cancel both scheduled edges before the first one executes.
+    int before = freed;
+    queue(100000, 500);
+    queue(350000, 0);
+    command_laser_cancel(cancel);
+    assert(removed == &output.timer && !level && !output.flags);
+    assert(move_queue_empty(&output.mq) && freed == before + 2);
+    assert(ack == 42 && output.watchdog->active);
+    // Stop a running pulse and discard the queued end without a delay.
+    queue(100000, 500);
+    queue(350000, 0);
     now = 100000;
+    digital_load_event(&output.timer);
+    assert(level);
+    removed = NULL;
+    command_laser_cancel(cancel);
+    assert(removed == &output.timer && !level && !output.flags);
+    assert(move_queue_empty(&output.mq) && freed == before + 4);
+    command_laser_cancel(cancel);
+    assert(!level && freed == before + 4);
     heartbeat(600000);
     queue(200000, 500);
     queue(500000, 500);
