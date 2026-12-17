@@ -180,6 +180,10 @@ Add the following section to a configuration that already has
 #   Requires enable_pwm. Select synchronized M3 and M4 in place of
 #   stationary PWM testing. Only Cartesian and CoreXY are supported. Keep input
 #   shaping and dual carriage out of the laser profile.
+#enable_aim: False
+#   Allow LASER_AIM MOTION=1 for disconnected electrical tests only.
+#   Requires enable_motion_sync, interlock_pin and MCU laser_cancel
+#   support. The 250 ms stationary limit is fixed. Preview needs no PWM.
 #continuous_motion: False
 #   Requires enable_motion_sync. Plan consecutive powered G1 moves
 #   together in explicitly motion-armed virtual SD jobs. Default False

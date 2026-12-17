@@ -970,7 +970,23 @@ Transport latency still applies. M5 provides no emergency stop guarantee.
 After an early stop or the normal end, Klipper reports `stopping` until
 the MCU acknowledges cancellation. A missing acknowledgement after
 500 ms requests shutdown. Verify actual timing and levels independently.
-Stationary tests are unavailable with motion sync enabled.
+The PWM=1 test is unavailable with motion sync enabled.
+
+#### LASER_AIM
+
+`LASER_AIM PERCENT=<0.1|0.5|1> MOTION=<0|1>` consumes one fresh arm.
+Home X and Y and wait for all motion to finish. A paused file blocks
+aiming. With `LASER_ARM` and `MOTION=0`, the preview ends after five
+seconds at most. The dashboard sends `LASER_OFF` on release or loss of
+focus. The command itself cannot verify a held button. Its timeout runs
+independently of the browser. No jogging or renewal is allowed.
+
+**Disconnected electrical test only.** `MOTION=1` requires `enable_aim`,
+a closed interlock and fresh `LASER_ARM MOTION=1` authorization. There
+is no XY movement. The host schedules both edges of a single 250 ms
+pulse, using the cancellation and acknowledgement path described above.
+The percentage requests PWM duty, independent of `s_max`. It does not
+measure optical power. Release is subject to communication latency.
 
 #### Synchronized laser motion
 

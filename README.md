@@ -19,6 +19,9 @@ The Ender profile reserves the shared hotend fan pin PC0 in laser mode.
 An optional [PWM test](docs/G-Codes.md#laser_arm) can drive the pin
 for a short stationary measurement. It is disabled by default and requires
 matching MCU firmware with stationary pulse cancellation support.
+[Stationary aiming](docs/G-Codes.md#laser_aim) supports five-second
+previews. Its optional 250 ms PWM measurement is for disconnected
+electrical testing only and requires a configured, closed interlock.
 An experimental [motion test](docs/G-Codes.md#synchronized-laser-motion)
 can synchronize constant M3 or speed-dependent M4 power with real G1
 moves. It requires separate configuration and explicit motion arming.

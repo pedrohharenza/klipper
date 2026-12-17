@@ -3,6 +3,7 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 from . import laser_gcode, laser_motion, laser_watchdog
 
+AIM_PREVIEW_DURATION = 5.
 PWM_DURATION = .250
 PWM_WATCHDOG = .500
 PAUSE_TIMEOUT = 2.
@@ -106,6 +107,10 @@ class Laser:
         enabled = config.getboolean('enable_pwm', False)
         sync = config.getboolean('enable_motion_sync', False)
         continuous = config.getboolean('continuous_motion', False)
+        self.enable_aim = config.getboolean('enable_aim', False)
+        if self.enable_aim and (not sync or pin is None):
+            raise config.error("enable_aim requires enable_motion_sync"
+                               " and interlock_pin")
         if continuous and not sync:
             raise config.error("continuous_motion requires enable_motion_sync")
         if sync and not enabled:
@@ -113,7 +118,8 @@ class Laser:
         if enabled and self.machine.mode == 'laser':
             self.pwm = LaserPWM(config, self.machine, cycle, sync, self)
             self.watchdog = laser_watchdog.LaserWatchdog(
-                printer, self.pwm.pin, None if sync else self.pwm)
+                printer, self.pwm.pin,
+                self.pwm if not sync or self.enable_aim else None)
             if sync:
                 if self.machine.kin not in ('cartesian', 'corexy'):
                     raise config.error("Laser motion requires cartesian"
@@ -135,6 +141,8 @@ class Laser:
                                        self._ready)
         printer.register_event_handler('gcode:command_error', self._error)
         if self.machine.mode == 'laser':
+            gcode.register_command('LASER_AIM', self.cmd_LASER_AIM,
+                                   desc=self.cmd_LASER_AIM_help)
             gcode.register_command('LASER_SET_G54', self.cmd_LASER_SET_G54,
                                    desc=self.cmd_LASER_SET_G54_help)
             for cmd in ('M3', 'M4', 'M5', 'M03', 'M04', 'M05'):
@@ -359,6 +367,14 @@ class Laser:
     def console_handler(self, gcmd, handler):
         # Klipper tokenizes a standalone S word as a command (e.g. S250).
         cmd = gcmd.get_command()
+        if self.source == 'aim' or (self.enable_aim and self.pwm
+                                    and self.pwm.stopping):
+            if cmd in ('', 'LASER_OFF', 'LASER_DISARM', 'DISARM_LASER',
+                       'M5', 'M05', 'M112', 'M105', 'M114', 'M27', 'STATUS',
+                       'GET_MACHINE_SAFETY', 'GET_LASER_STATUS',
+                       'GET_MACHINE_MODE', 'RESTART', 'FIRMWARE_RESTART'):
+                return handler
+            raise gcmd.error("Stop laser aiming before other commands")
         if (self._motion_paused()
             or (self.motion_armed and self.source == 'file')):
             control = self._file_control(cmd)
@@ -385,7 +401,8 @@ class Laser:
                        'M105', 'M112', 'M114', 'M27',
                        'RESTART', 'FIRMWARE_RESTART'):
                 return handler
-            if self.source is None and cmd in ('SDCARD_PRINT_FILE', 'M24'):
+            if self.source is None and cmd in ('SDCARD_PRINT_FILE', 'M24',
+                                               'LASER_AIM'):
                 return handler
             if self.source == 'file':
                 raise gcmd.error("Laser motion file in progress")
@@ -428,10 +445,12 @@ class Laser:
         if not params['S']:
             self._stop()
             return
+        self._start_pulse(gcmd, params['S'] / self.program.s_max)
+    def _start_pulse(self, gcmd, duty):
         now = self.reactor.monotonic()
         self.state = 'active'
         try:
-            end = self.pwm.start(now, params['S'] / self.program.s_max)
+            end = self.pwm.start(now, duty)
         except Exception:
             self.printer.invoke_shutdown("Unable to schedule laser PWM")
             raise gcmd.error("Unable to schedule laser PWM")
@@ -537,6 +556,40 @@ class Laser:
                 raise gcmd.error("G54 origin outside XY limits")
         self.program.g54_origin = origin
         gcmd.respond_info("G54 origin X%.6f Y%.6f" % origin)
+    cmd_LASER_AIM_help = "Start one bounded stationary aim or preview"
+    def cmd_LASER_AIM(self, gcmd):
+        self._check_ready(gcmd, 'armed')
+        if self.file_state in ('running', 'pausing', 'paused'):
+            raise gcmd.error("Finish or cancel the file before aiming")
+        if set(gcmd.get_command_parameters()) != {'PERCENT', 'MOTION'}:
+            raise gcmd.error("Expected PERCENT and MOTION")
+        percent = gcmd.get_float('PERCENT')
+        motion = gcmd.get_int('MOTION', minval=0, maxval=1)
+        if percent not in (.1, .5, 1.):
+            raise gcmd.error("Expected PERCENT=0.1, 0.5 or 1")
+        if self.pwm_armed or bool(motion) != self.motion_armed:
+            raise gcmd.error("Aim mode does not match laser arming")
+        th = self.printer.lookup_object('toolhead')
+        kin = th.get_kinematics().get_status(self.reactor.monotonic())
+        if not all(a in kin['homed_axes'] for a in 'xy'):
+            raise gcmd.error("Home X and Y before aiming")
+        duty = percent / 100.
+        if motion:
+            if not self.enable_aim or self.interlock != 'closed':
+                raise gcmd.error("Aiming disabled or interlock not closed")
+            self.motion.check_axes()
+            # Consume the fresh motion arm. No trajectory may be queued
+            # while the ordered stationary start/end/cancel path owns PWM.
+            self.motion_armed = False
+            self.pwm_armed = True
+            self.source = 'aim'
+            self._start_pulse(gcmd, duty)
+        else:
+            self.source = 'aim'
+            self.state = 'active'
+            self.power = duty
+            self.reactor.update_timer(self.timer, self.reactor.monotonic()
+                                      + AIM_PREVIEW_DURATION)
     cmd_LASER_ARM_help = "Authorize simulation, a PWM test or laser motion"
     def cmd_LASER_ARM(self, gcmd):
         pwm = gcmd.get_int('PWM', 0, minval=0, maxval=1)
@@ -596,7 +649,7 @@ class Laser:
         speed = p.current_speed(self.move_end - eventtime) if moving else 0.
         requested = p.s / p.s_max if self.source else 0.
         power = self.power
-        if self.source and p.mode == 'dynamic':
+        if self.source in ('console', 'file') and p.mode == 'dynamic':
             power = (requested * (speed / (p.feed / 60.))
                      if moving and p.last_move['command'] == 'G1' else 0.)
         duty = self.pwm.duty if self.pwm else 0.
@@ -604,16 +657,24 @@ class Laser:
             clock = self.motion.clock(eventtime)
             moving = self.motion.start <= clock < self.motion.end
             duty = self.motion.duty_at(clock) if moving else 0.
+        mode = p.mode if self.source else 'off'
+        value = p.s if self.source else 0.
+        if self.source == 'aim':
+            requested = power if self._simulation() else duty
+            mode, value = 'constant', requested * p.s_max
         file_state = self.file_state
         if self.motion and self.motion.pausing:
             file_state = 'pausing'
         return {'state': self.state, 'simulated_power': power,
                 'source': self.source, 'file_state': file_state,
-                'power_mode': p.mode if self.source else 'off',
-                's_value': p.s if self.source else 0., 's_max': p.s_max,
+                'power_mode': mode,
+                's_value': value, 's_max': p.s_max,
                 'requested_power': requested, 'preview_speed': speed,
                 'moving': moving, 'preview_position': p.position,
                 'g54_origin': p.g54_origin,
+                'aim_enabled': self.enable_aim,
+                'aim_timeout': PWM_DURATION,
+                'aim_preview_timeout': AIM_PREVIEW_DURATION,
                 'preview_resume_remaining': self.resume_remaining,
                 'move_count': p.moves, 'preview_duration': p.duration,
                 'last_move': p.last_move,

@@ -318,7 +318,10 @@ fields in the `laser` object, accessible in macros as `printer.laser`.
   reply. It reports host communication state and cannot verify pin voltage.
 - `simulated_power` is the estimated output fraction from 0 to 1. It is zero
   outside the active state and does not measure physical output.
-- `source` is `console` or `file` during a preview or motion session, otherwise
+- `aim_enabled` reports opt-in for the stationary electrical test.
+  `aim_timeout` and `aim_preview_timeout` are the maximum pulse and
+  preview durations respectively, in seconds.
+- `source` is `aim` during a hold, `console` or `file` during a G-code session, otherwise
   `None`. Timed simulations have no G-code source.
 - `file_state` is `idle`, `running`, `pausing`, `paused`, `cancelled`, `complete`
   or `error`. Use `virtual_sdcard.progress` for the fraction read.
