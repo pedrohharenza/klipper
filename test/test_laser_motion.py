@@ -134,6 +134,15 @@ class MotionTest(MotionFixture):
         self.printer.invoke_shutdown.assert_not_called()
         self.assertEqual(self.laser.state, 'idle')
 
+    def test_work_origin_in_motion_file(self):
+        self.th.kin.axes_min = (0., 0.)
+        self.th.kin.axes_max = (200., 200.)
+        self.run_cmd('LASER_SET_G54 X=40 Y=30')
+        self.run_file('G54\nG0 X10 Y5\nG92 X0\nG1 X3\nG92.1\nG1 X3')
+        self.assertEqual(self.laser.file_state, 'complete')
+        self.assertEqual(self.th.get_position(), [43., 35., 3., 0.])
+        self.assertEqual(self.laser.program.moves, 3)
+
     def test_file_modal_power_and_travel(self):
         self.run_file('G92 X0 Y0\nM3 S400\nG0 X5\nG1 X5\nG91\n'
                       'G1 Y10 F600\nS0\nG1 X5\nM5\nG1 Y5 S900')

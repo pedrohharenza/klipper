@@ -906,6 +906,21 @@ lines may follow. Semicolon and simple parenthesized comments are supported.
 Unsupported commands, arcs, Z, extrusion, macros, invalid numbers and
 duplicate parameters stop the file with a fault.
 
+#### Laser work coordinates
+
+With XY homed, idle and disarmed, use `LASER_SET_G54` to store the
+current machine XY as the work origin, or `LASER_SET_G54 X=40 Y=30` to
+supply both coordinates in machine millimeters. The origin starts at
+(0, 0) and resets on restart. Setting it does not move the toolhead.
+
+Each new laser file or armed console session starts in machine coordinates.
+Use G54 on its own line before an absolute XY move to select the saved
+origin for that session. G92 changes the current work coordinate on the
+specified axes. G92.1 clears both temporary offsets but keeps G54 selected.
+These commands do not move the toolhead. Relative moves are unaffected.
+For example, with origin (40, 30), G54 followed by G90 and G0 X10 Y5
+targets machine (50, 35). Regular unarmed jogs keep their usual coordinates.
+
 #### M3, M4, M5 and S
 
 With ordinary `LASER_ARM` these commands control a preview. For
@@ -972,7 +987,7 @@ File lines are validated as they run. An invalid line can occur after
 earlier moves have already run. Start files at byte zero.
 
 - Coordinates start at the current machine XY position in absolute mm.
-  G90, G91 and G92 apply within the session. Z and extrusion are excluded.
+  G54, G90, G91, G92 and G92.1 apply within the session. Z and extrusion are excluded.
   The planner checks machine limits. Check the path for obstacles separately.
 - M3 selects constant power without energizing the pin at rest. S divided
   by `s_max` sets the duty for a moving G1. Power begins at the planned
@@ -1045,7 +1060,7 @@ unless the power setting changes. M4 follows each segment's planned speed,
 including its entry and exit speeds. Feed and power changes apply to the
 following motion, including changes on a G1 line.
 
-G0, S0, M5, G92 and program or file end finish the current powered path
+G0, S0, M5, G54, G92, G92.1 and program or file end finish the current powered path
 and wait for output to turn off. If lookahead runs out of moves, the next
 path starts from rest. File progress can lead physical motion while moves
 are buffered. Cancelling pending powered moves requests shutdown even

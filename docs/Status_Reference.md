@@ -330,7 +330,8 @@ fields in the `laser` object, accessible in macros as `printer.laser`.
   the active S setting. `s_max` is the configured scale and `requested_power`
   is the S setting divided by that scale.
 - `moving` and `preview_speed` report estimated motion and speed in mm/s.
-  `preview_position` is the latest virtual XY endpoint in mm.
+  `preview_position` is the latest XY endpoint in machine mm.
+- `g54_origin` is the saved pair of machine XY coordinates in mm for G54.
 - `preview_resume_remaining` stores seconds left in the simulated move at
   pause. It stays fixed through rearming and resuming that move, then
   returns to `None`. It is not a countdown.

@@ -57,7 +57,6 @@ class LaserMotion:
         self.pending = 0
         self.start = self.end = self.duty = 0.
         self.updates = []
-        self.offset = (0., 0.)
         self.pausing = False
         self.paused_position = None
         self.partial_line = None
@@ -82,7 +81,6 @@ class LaserMotion:
         return th
     def begin(self):
         th = self.check_axes()
-        self.offset = (0., 0.)
         self.laser.program.position = tuple(th.get_position()[:2])
     def check_resume(self):
         th = self.check_axes()
@@ -169,21 +167,19 @@ class LaserMotion:
         # If the background flush consumed the queue during a file read,
         # its final off event is committed. Start a new run after that stop.
         if self.streaming and (not self.pending
-                               or cmd in ('G0', 'G92', 'M5', 'M2', 'M30')
+                               or cmd in ('G0', 'G54', 'G92', 'G92.1',
+                                          'M5', 'M2', 'M30')
                                or not p.s or p.mode == 'off'):
             self.drain()
             if not self.laser.motion_armed:
                 return
-        if cmd == 'G92':
-            pos = self.check_axes().get_position()
-            self.offset = tuple(pos[i] - p.position[i] for i in (0, 1))
         if cmd not in ('G0', 'G1'):
             return
         th = self.check_axes()
         pos = th.get_position()
         target = list(pos)
         for i in (0, 1):
-            target[i] = p.position[i] + self.offset[i]
+            target[i] = p.position[i]
         if not p.last_move['duration'] or target == pos:
             return
         # The preview's mean power uses estimated timing. Start from the

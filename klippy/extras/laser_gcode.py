@@ -7,6 +7,7 @@ WORD = re.compile(r'([A-Z])\s*([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))')
 COMMENT = re.compile(r'\([^()]*\)')
 PARAMS = {'M3': 'S', 'M4': 'S', 'M5': '', 'M2': '', 'M30': '',
           'G0': 'XYFS', 'G1': 'XYFS', 'G90': '', 'G91': '', 'G92': 'XY',
+          'G54': '', 'G92.1': '',
           'G17': '', 'G21': '', 'G94': '', 'S': 'S', 'F': 'F'}
 
 def parse_line(line, error):
@@ -22,6 +23,9 @@ def parse_line(line, error):
         key, raw = match.groups()
         line = line[match.end():].lstrip()
         if cmd is None:
+            if key == 'G' and raw == '92.1':
+                cmd = 'G92.1'
+                continue
             if key in ('G', 'M') and raw.isdigit():
                 cmd = key + (raw.lstrip('0') or '0')
                 if cmd not in PARAMS:
@@ -45,8 +49,11 @@ class LaserProgram:
         self.accel = printer.getfloat('max_accel', 2000.)
         if not 0. < self.s_max < float('inf'):
             raise config.error("s_max must be positive and finite")
+        self.g54_origin = (0., 0.)
         self.reset()
     def reset(self):
+        # Keep endpoints in machine space, including during a paused move.
+        self.work_origin = self.g92_offset = (0., 0.)
         self.absolute = True
         self.position = (0., 0.)
         self.feed = 1500.
@@ -77,11 +84,21 @@ class LaserProgram:
             self.ended = cmd != 'M5'
         elif cmd in ('G90', 'G91'):
             self.absolute = cmd == 'G90'
+        elif cmd == 'G54':
+            self.work_origin = self.g54_origin
+        elif cmd == 'G92.1':
+            self.g92_offset = (0., 0.)
         elif cmd == 'G92':
             if not params:
                 raise self.error("Expected X or Y on G92")
-            self.position = tuple(params.get(a, p)
-                                  for a, p in zip('XY', self.position))
+            offset = list(self.g92_offset)
+            for i, axis in enumerate('XY'):
+                if axis in params:
+                    offset[i] = (self.position[i] - self.work_origin[i]
+                                 - params[axis])
+                    if not abs(offset[i]) < float('inf'):
+                        raise self.error("Invalid laser coordinate offset")
+            self.g92_offset = tuple(offset)
         elif cmd in ('G0', 'G1'):
             self._move(cmd, params)
         return cmd
@@ -89,9 +106,9 @@ class LaserProgram:
         target = list(self.position)
         for i, axis in enumerate('XY'):
             if axis in params:
-                target[i] = params[axis]
-                if not self.absolute:
-                    target[i] += self.position[i]
+                base = (self.work_origin[i] + self.g92_offset[i]
+                        if self.absolute else self.position[i])
+                target[i] = base + params[axis]
         distance = math.hypot(target[0] - self.position[0],
                               target[1] - self.position[1])
         # Independent rest-to-rest trapezoid (triangle for short moves).

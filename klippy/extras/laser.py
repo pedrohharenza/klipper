@@ -135,6 +135,8 @@ class Laser:
                                        self._ready)
         printer.register_event_handler('gcode:command_error', self._error)
         if self.machine.mode == 'laser':
+            gcode.register_command('LASER_SET_G54', self.cmd_LASER_SET_G54,
+                                   desc=self.cmd_LASER_SET_G54_help)
             for cmd in ('M3', 'M4', 'M5', 'M03', 'M04', 'M05'):
                 gcode.register_command(cmd, self._console)
         if (self.machine.mode == 'laser'
@@ -476,7 +478,7 @@ class Laser:
             if (self.motion_armed and self.motion.pausing
                 and cmd in ('G0', 'G1')):
                 pos = self.motion.check_axes().get_position()
-                if any(pos[i] != self.program.position[i] + self.motion.offset[i]
+                if any(pos[i] != self.program.position[i]
                        for i in (0, 1)):
                     # Keep the SD cursor on the incomplete source line.
                     self.motion.partial_line = line
@@ -514,6 +516,27 @@ class Laser:
                 return
             self.file_state = 'complete'
             self._stop()
+    cmd_LASER_SET_G54_help = "Set G54 XY origin here or at machine X and Y"
+    def cmd_LASER_SET_G54(self, gcmd):
+        self._check_ready(gcmd, 'idle')
+        if self.file_state in ('paused', 'pausing', 'running'):
+            raise gcmd.error("Finish or cancel the laser file first")
+        th = self.printer.lookup_object('toolhead')
+        kin = th.get_kinematics().get_status(self.reactor.monotonic())
+        if not all(a in kin['homed_axes'] for a in 'xy'):
+            raise gcmd.error("Home X and Y before setting G54")
+        params = gcmd.get_command_parameters()
+        if not params:
+            origin = tuple(th.get_position()[:2])
+        elif set(params) == set('XY'):
+            origin = tuple(gcmd.get_float(a) for a in 'XY')
+        else:
+            raise gcmd.error("Use LASER_SET_G54 alone or with X and Y")
+        for i, value in enumerate(origin):
+            if not (kin['axis_minimum'][i] <= value <= kin['axis_maximum'][i]):
+                raise gcmd.error("G54 origin outside XY limits")
+        self.program.g54_origin = origin
+        gcmd.respond_info("G54 origin X%.6f Y%.6f" % origin)
     cmd_LASER_ARM_help = "Authorize simulation, a PWM test or laser motion"
     def cmd_LASER_ARM(self, gcmd):
         pwm = gcmd.get_int('PWM', 0, minval=0, maxval=1)
@@ -590,6 +613,7 @@ class Laser:
                 's_value': p.s if self.source else 0., 's_max': p.s_max,
                 'requested_power': requested, 'preview_speed': speed,
                 'moving': moving, 'preview_position': p.position,
+                'g54_origin': p.g54_origin,
                 'preview_resume_remaining': self.resume_remaining,
                 'move_count': p.moves, 'preview_duration': p.duration,
                 'last_move': p.last_move,
@@ -628,7 +652,7 @@ class Laser:
                           " pwm_enabled=%(pwm_enabled)s pwm_duty=%(pwm_duty)g"
                           " motion_sync_enabled=%(motion_sync_enabled)s"
                           " continuous_motion=%(continuous_motion)s"
-                          " motion_armed=%(motion_armed)s"
+                          " motion_armed=%(motion_armed)s g54_origin=%(g54_origin)s"
                           " host_watchdog=%(host_watchdog)s"
                           " simulated_power=%(simulated_power)g"
                           " power_mode=%(power_mode)s S=%(s_value)g"

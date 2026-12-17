@@ -37,6 +37,41 @@ class PreviewTest(ModeFixture):
     def status(self):
         return self.laser.get_status(self.reactor.monotonic())
 
+    def test_work_origin_and_temporary_offsets(self):
+        kin = self.th.get_kinematics.return_value
+        kin.get_status.return_value = dict(homed_axes='xy',
+            axis_minimum=(0., 0.), axis_maximum=(200., 200.))
+        self.th.get_position.return_value = [40., 30., 0., 0.]
+        self.run_cmd('LASER_SET_G54')
+        self.assertEqual(self.status()['g54_origin'], (40., 30.))
+        self.run_cmd('LASER_ARM\nG54\nG0 X10 Y5\nG92 X0\nG54\nG1 X3')
+        self.assertEqual(self.status()['preview_position'], (53., 35.))
+        self.run_cmd('G92.1')
+        self.assertEqual(self.status()['move_count'], 2)
+        self.assertEqual(self.status()['preview_position'], (53., 35.))
+        self.run_cmd('G1 X3\nG91\nG1 Y2')
+        self.assertEqual(self.status()['preview_position'], (43., 37.))
+        self.run_cmd('M5\nLASER_ARM\nG0 X1 Y2')
+        self.assertEqual(self.status()['preview_position'], (1., 2.))
+        self.run_cmd('M5\nLASER_SET_G54 X=10 Y=20')
+        self.assertEqual(self.status()['g54_origin'], (10., 20.))
+        self.th.move.assert_not_called()
+
+    def test_invalid_work_origin(self):
+        kin = self.th.get_kinematics.return_value
+        kin.get_status.return_value = dict(homed_axes='x',
+            axis_minimum=(0., 0.), axis_maximum=(200., 200.))
+        with self.assertRaisesRegex(gcode.CommandError, 'Home X'):
+            self.run_cmd('LASER_SET_G54')
+        kin.get_status.return_value['homed_axes'] = 'xy'
+        for args in ('X=5', 'X=201 Y=2', 'X=nan Y=5', 'Z=1'):
+            with self.assertRaises(gcode.CommandError):
+                self.run_cmd('LASER_SET_G54 ' + args)
+        self.run_cmd('LASER_ARM')
+        with self.assertRaises(gcode.CommandError):
+            self.run_cmd('LASER_SET_G54 X=1 Y=1')
+        self.assertEqual(self.status()['g54_origin'], (0., 0.))
+
     def test_constant_power_and_stop(self):
         self.run_cmd('LASER_ARM\nm03s500 ; comment')
         self.assertEqual(self.status()['power_mode'], 'constant')
@@ -93,7 +128,8 @@ class PreviewTest(ModeFixture):
 
     def test_validation_and_fault(self):
         for line in ('M3 S-1', 'M4 S1001', 'M4 Snan', 'M3 S1 S2', 'M3 P1',
-                     'G1 X1 S', 'G1 X1 F0', 'G1 Z1', 'G1 X1 E1', 'G2 X1'):
+                     'G1 X1 S', 'G1 X1 F0', 'G1 Z1', 'G1 X1 E1', 'G2 X1',
+                     'G54 X2', 'G92.1 X1', 'G92.2'):
             with self.subTest(line=line):
                 self.run_cmd('LASER_ARM\nM3 S500')
                 with self.assertRaises(gcode.CommandError):
