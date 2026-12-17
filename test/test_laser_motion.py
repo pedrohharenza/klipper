@@ -1,4 +1,5 @@
 # Exercise synchronized XY moves through the real Python lookahead queue.
+import sys
 from unittest.mock import Mock, patch
 from test_machine_mode import toolhead, cartesian, extruder
 from test_machine_mode_switching import ModeFixture, configfile, gcode
@@ -10,6 +11,10 @@ class MotionFixture(ModeFixture):
 
     def setUp(self):
         super().setUp()
+        # Reuse the planner imported without the Linux serial driver.
+        planner = patch.dict(sys.modules, {'toolhead': toolhead})
+        planner.start()
+        self.addCleanup(planner.stop)
         self.data = self.path.read_text().replace(
             'mode: printer', 'mode: laser\nshared_fan_pin: PC0')
         self.data += ('[pause_resume]\n[virtual_sdcard]\npath: %s\n'
@@ -74,6 +79,21 @@ class MotionFixture(ModeFixture):
         self.run_cmd(arm + '\nSDCARD_PRINT_FILE FILENAME=xy.gcode')
         self.sd.work_handler(100.)
 
+    def file_spans(self, *starts):
+        # Group planner slices by the original G-code waypoints. There
+        # must be no stop or timing gap within an uninterrupted line.
+        moves = [c.args for c in self.th.trapq_append.call_args_list]
+        groups = []
+        for move in moves:
+            if len(groups) < len(starts) and move[5:7] == starts[len(groups)]:
+                groups.append([])
+            else:
+                self.assertAlmostEqual(move[1], sum(groups[-1][-1][1:5]))
+                self.assertGreater(move[11], 0.)
+            groups[-1].append(move)
+        self.assertEqual(len(groups), len(starts))
+        return [(g[0][1], sum(g[-1][1:5]), g[0][11]) for g in groups]
+
     def queued_pin(self):
         # Run the real queued driver with a simulated sync emitter.
         pin = pwm_tool.MCU_queued_pwm.__new__(pwm_tool.MCU_queued_pwm)
@@ -121,12 +141,11 @@ class MotionTest(MotionFixture):
         self.assertEqual(self.th.get_position(), [20., 35., 3., 0.])
         self.assertEqual(self.objects['gcode_move'].last_position,
                          self.th.get_position())
-        self.assertEqual(self.th.trapq_append.call_count, 4)
+        spans = self.file_spans((10., 20.), (15., 20.), (15., 30.), (20., 30.))
         on, off = self.pin.set_pwm.call_args_list
-        args = self.th.trapq_append.call_args_list[1].args
-        self.assertAlmostEqual(on.args[0], args[1])
+        self.assertAlmostEqual(on.args[0], spans[1][0])
         self.assertEqual(on.args[1], .4)
-        self.assertAlmostEqual(off.args[0], sum(args[1:5]))
+        self.assertAlmostEqual(off.args[0], spans[1][1])
         self.assertEqual(off.args[1], 0.)
         self.assertFalse(self.laser.motion_armed)
         self.printer.invoke_shutdown.assert_not_called()
@@ -189,14 +208,13 @@ class MotionTest(MotionFixture):
         self.run_file('M4 S500\nG0 X15\nG1 X15\nG1 X20 S0\nS800\n'
                       'G1 X30 F600\nM5\nG1 X40 S900\nM3 S200\nG1 X50')
         self.assertEqual(self.laser.file_state, 'complete')
-        moves = self.th.trapq_append.call_args_list
-        self.assertEqual(len(moves), 5)
+        moves = self.file_spans(*[(x, 20.) for x in (10, 15, 20, 30, 40)])
         events = [c.args for c in self.pin.set_pwm.call_args_list]
-        self.assertAlmostEqual(events[0][0], moves[2].args[1])
+        self.assertAlmostEqual(events[0][0], moves[2][0])
         self.assertAlmostEqual(max(v for t, v in events), .8)
-        self.assertAlmostEqual(events[-3][0], sum(moves[2].args[1:5]))
+        self.assertAlmostEqual(events[-3][0], moves[2][1])
         self.assertEqual(events[-3][1], 0.)
-        self.assertAlmostEqual(events[-2][0], moves[4].args[1])
+        self.assertAlmostEqual(events[-2][0], moves[4][0])
         self.assertEqual(events[-2][1], .2)
         self.assertEqual(events[-1][1], 0.)
 
@@ -244,16 +262,22 @@ class MotionTest(MotionFixture):
         self.printer.invoke_shutdown.assert_called_once()
         self.assertEqual(self.laser.state, 'fault')
 
-    def test_pause_during_travel_cancels_file(self):
+    def test_pause_during_travel_keeps_file(self):
         def interrupt(when):
             if self.laser.motion.end:
                 self.printer.send_event('pause_resume:pause')
             return self.advance(when)
         self.reactor.pause.side_effect = interrupt
         self.run_file('M3 S400\nG0 X25\nG1 X35')
-        self.assertEqual(self.laser.file_state, 'cancelled')
-        self.assertEqual(self.th.trapq_append.call_count, 1)
+        self.assertEqual(self.laser.file_state, 'paused')
+        self.assertTrue(10. < self.th.get_position()[0] <= 25.)
         self.pin.set_pwm.assert_not_called()
+        self.reactor.pause.side_effect = self.advance
+        self.run_cmd('LASER_ARM MOTION=1\nM24')
+        self.sd.work_handler(self.reactor.monotonic())
+        self.assertEqual(self.th.get_position()[0], 35.)
+        self.assertEqual(self.laser.file_state, 'complete')
+        self.assertEqual(self.laser.program.moves, 2)
         self.printer.invoke_shutdown.assert_not_called()
 
     def queued_events(self, program):
@@ -291,14 +315,14 @@ class MotionTest(MotionFixture):
         self.run_file('M3 S500\nG1 X20\nG1 X30')
         self.printer.invoke_shutdown.assert_called_once()
         self.assertEqual(self.laser.file_state, 'error')
-        self.assertEqual(self.th.trapq_append.call_count, 1)
+        self.assertTrue(10. < self.th.get_position()[0] <= 20.)
 
     def test_queue_failure(self):
         self.pin.set_pwm.side_effect = [None, IOError('lost connection')]
         self.run_file('M3 S250\nG1 X20\nG1 X30')
         self.printer.invoke_shutdown.assert_called_once()
         self.assertEqual(self.laser.state, 'fault')
-        self.assertEqual(self.th.trapq_append.call_count, 1)
+        self.assertTrue(10. < self.th.get_position()[0] <= 20.)
 
     def test_missed_schedule(self):
         self.th.trapq_append.side_effect = lambda *args: self.advance(100.2)
@@ -323,16 +347,16 @@ class MotionTest(MotionFixture):
         self.laser.motion.continuous = True
         self.run_file('M3 S300\nG1 X15 F1200\nG1 X20\nG1 Y25')
         self.assertEqual(self.laser.file_state, 'complete')
-        a, b, c = [m.args for m in self.th.trapq_append.call_args_list]
-        self.assertAlmostEqual(sum(a[1:5]), b[1])
-        self.assertAlmostEqual(sum(b[1:5]), c[1])
-        self.assertAlmostEqual(b[11], 20.)
-        self.assertGreater(c[11], 0.)
-        self.assertLess(c[11], 20.)
+        a, b, c = self.file_spans((10., 20.), (15., 20.), (20., 20.))
+        self.assertAlmostEqual(a[1], b[0])
+        self.assertAlmostEqual(b[1], c[0])
+        self.assertAlmostEqual(b[2], 20.)
+        self.assertGreater(c[2], 0.)
+        self.assertLess(c[2], 20.)
         on, off = self.pin.set_pwm.call_args_list
-        self.assertAlmostEqual(on.args[0], a[1])
+        self.assertAlmostEqual(on.args[0], a[0])
         self.assertEqual(on.args[1], .3)
-        self.assertAlmostEqual(off.args[0], sum(c[1:5]))
+        self.assertAlmostEqual(off.args[0], c[1])
         self.assertEqual(off.args[1], 0.)
         self.assertGreaterEqual(self.reactor.monotonic(), off.args[0])
         self.printer.invoke_shutdown.assert_not_called()
@@ -342,16 +366,16 @@ class MotionTest(MotionFixture):
         self.run_file('M3 S200\nG1 X15 F600\nS400\nG1 X20\n'
                       'M4 S600\nG1 X25 F1200\nG1 X30\nM5')
         self.assertEqual(self.laser.file_state, 'complete')
-        moves = [m.args for m in self.th.trapq_append.call_args_list]
+        moves = self.file_spans(*[(x, 20.) for x in (10, 15, 20, 25)])
         events = [e.args for e in self.pin.set_pwm.call_args_list]
         for i, duty in enumerate((.2, .4)):
-            self.assertAlmostEqual(events[i][0], moves[i][1])
+            self.assertAlmostEqual(events[i][0], moves[i][0])
             self.assertEqual(events[i][1], duty)
-        self.assertAlmostEqual(events[2][0], moves[2][1])
+        self.assertAlmostEqual(events[2][0], moves[2][0])
         self.assertGreater(events[2][1], .3)
         self.assertLess(events[2][1], .6)
         self.assertTrue(all(d > 0. for t, d in events[:-1]))
-        self.assertAlmostEqual(events[-1][0], sum(moves[-1][1:5]))
+        self.assertAlmostEqual(events[-1][0], moves[-1][1])
         self.assertEqual(events[-1][1], 0.)
 
     def test_continuous_travel_and_off(self):
@@ -359,13 +383,13 @@ class MotionTest(MotionFixture):
         self.run_file('M3 S500\nG1 X12\nG0 X15\nG1 X18\nG1 X19 S0\n'
                       'G1 X22 S200\nM5\nG1 X25')
         self.assertEqual(self.laser.file_state, 'complete')
-        moves = [m.args for m in self.th.trapq_append.call_args_list]
+        moves = self.file_spans(*[(x, 20.) for x in (10, 12, 15, 18, 19, 22)])
         events = [e.args for e in self.pin.set_pwm.call_args_list]
         self.assertEqual([d for t, d in events], [.5, 0., .5, 0., .2, 0.])
         for i in (0, 2, 4):
-            self.assertAlmostEqual(events[i][0], moves[i][1])
-            self.assertAlmostEqual(events[i+1][0], sum(moves[i][1:5]))
-            self.assertLess(events[i+1][0], moves[i+1][1])
+            self.assertAlmostEqual(events[i][0], moves[i][0])
+            self.assertAlmostEqual(events[i+1][0], moves[i][1])
+            self.assertLess(events[i+1][0], moves[i+1][0])
 
     def test_continuous_lazy_flush(self):
         self.laser.motion.continuous = True
@@ -379,7 +403,7 @@ class MotionTest(MotionFixture):
 
     def test_continuous_interrupted_lookahead(self):
         self.laser.motion.continuous = True
-        self.run_file('M3 S300\nG1 X15\nG1 Z1')
+        self.run_file('M3 S300\nG1 X11\nG1 Z1')
         self.assertEqual(self.laser.file_state, 'error')
         self.printer.invoke_shutdown.assert_called_once()
         self.assertFalse(self.laser.motion_armed)
@@ -396,7 +420,8 @@ class MotionTest(MotionFixture):
     def test_continuous_dynamic_corner(self):
         self.laser.motion.continuous = True
         events = self.queued_events('M4 S600\nG1 X20 F1200\nG1 Y30')
-        corner = self.th.trapq_append.call_args.args
+        corner = next(c.args for c in self.th.trapq_append.call_args_list
+                      if c.args[5:7] == (20., 20.))
         self.assertTrue(0. < corner[11] < 20.)
         clock = round(corner[1] * 1.e6)
         index = next(i for i, e in enumerate(events) if e[2] == clock)
@@ -414,9 +439,11 @@ class MotionTest(MotionFixture):
             return self.advance(when)
         self.reactor.pause.side_effect = interrupt
         self.run_file('M3 S500\nG1 X12\nG1 X14')
-        self.printer.invoke_shutdown.assert_called_once()
-        self.assertEqual(self.laser.state, 'fault')
-        self.assertEqual(self.laser.file_state, 'error')
+        self.printer.invoke_shutdown.assert_not_called()
+        self.assertEqual(self.laser.state, 'idle')
+        self.assertEqual(self.laser.file_state, 'paused')
+        self.assertEqual(self.pin.set_pwm.call_args.args[1], 0.)
+        self.assertEqual(self.sd.file_position, self.sd.file_size)
 
     def test_continuous_background_flush(self):
         self.laser.motion.continuous = True

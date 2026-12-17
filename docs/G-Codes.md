@@ -880,7 +880,7 @@ inspect [laser status](Status_Reference.md#laser) for move estimates.
 Use `PAUSE` to disarm and hold the simulated move. After checking the
 cause, run `LASER_ARM` and then `RESUME`. The preview finishes the
 remaining time on the current move before reading the next line.
-This applies only to simulation. Physical motion jobs cannot resume.
+For physical files see [Pausing a synchronized file](#pausing-a-synchronized-file).
 Use `CANCEL_PRINT` to abandon the job. Seeking with M26 is disabled.
 Completion disarms even if the file omits M5.
 
@@ -994,11 +994,43 @@ earlier moves have already run. Start files at byte zero.
   a console move to finish before the next command. Split segments longer
   than 60 seconds. Powered moves must span at least one step. Timing follows
   planned motion and cannot detect missed steps or a stalled axis.
-- Console M5, LASER_OFF, disarming, pause and cancellation end the session.
-  Physical jobs cannot resume. An unpowered move already queued can finish.
+- Console M5, LASER_OFF, disarming and cancellation end the session.
+  An unpowered move already queued can finish.
   Interrupting queued or active powered motion, including an interlock
   opening or a command error, requests Klipper shutdown to clear pending
   output. Resolve the cause, restart and rehome after shutdown.
+
+##### Pausing a synchronized file
+
+**Test with the laser disconnected. Motion and PWM can continue after
+you press Pause.** For an emergency, use the emergency stop.
+
+1. During a virtual SD motion job, use Mainsail Pause, `PAUSE` or `M25`.
+   Klipper stops submitting new moves and finishes planning the queued
+   path to a controlled stop. The watchdog and interlock checks remain
+   active. If the pause has not completed after two seconds, the host
+   requests shutdown. This timeout does not guarantee electrical cutoff
+   within two seconds.
+2. Wait for `GET_LASER_STATUS` to show `file_state=paused`, `state=idle`,
+   `motion_armed=False` and `pwm_duty=0`. Leave the axes and file alone.
+3. Once the machine is ready, run `LASER_ARM MOTION=1` and then press
+   Resume or send `RESUME` or `M24`. The simulation arm button cannot
+   authorize physical motion. Klipper rechecks homing, commanded position
+   and the interlock. If the motors lost position, cancel the job.
+   Use `CANCEL_PRINT` to discard the checkpoint.
+
+Physical file controls use the native pause and SD handlers so printer
+macros cannot park, retract or restore the toolhead during a pause.
+Standalone console moves have no file checkpoint. Interrupting them
+while powered still requests shutdown.
+
+For both file profiles, the planner divides long lines into shorter
+collinear moves, targeting 100 ms of travel per piece before acceleration
+limits. Each powered piece must span at least one motor step. Lookahead
+can blend the pieces within a line. The pause point is the planned end
+of the queued path. Klipper preserves coordinates, feed, M3/M4 and power,
+and resumes the unfinished distance without repeating a relative move.
+The checkpoint is in memory and cannot survive a restart.
 
 ##### Continuous file motion
 
@@ -1016,8 +1048,8 @@ following motion, including changes on a G1 line.
 G0, S0, M5, G92 and program or file end finish the current powered path
 and wait for output to turn off. If lookahead runs out of moves, the next
 path starts from rest. File progress can lead physical motion while moves
-are buffered. Interrupting pending powered moves requests shutdown even
-if the first pulse has yet to run.
+are buffered. Cancelling pending powered moves requests shutdown even
+if the first pulse has yet to run. Pause lets queued moves finish.
 
 #### LASER_DISARM
 

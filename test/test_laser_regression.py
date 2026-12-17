@@ -79,14 +79,13 @@ class LaserJobTest(MotionFixture):
         self.check_complete()
         self.assertGreater(self.beats, 30)
         self.assertEqual(self.th.get_position(), [15., 25., 3., 0.])
-        moves = [call.args for call in self.th.trapq_append.call_args_list]
-        self.assertEqual(len(moves), 6)
+        moves = self.file_spans((10, 20), (15, 25), (25, 25), (25, 35),
+                                (30, 35), (30, 25))
         events = self.events()
-        self.assertEqual(events[0], (round(moves[1][1] * 1.e6), 200))
+        self.assertEqual(events[0], (round(moves[1][0] * 1.e6), 200))
         self.assertEqual(max(v for t, v in events), 800)
         stops = [t for t, v in events if not v]
-        self.assertEqual(stops, [round(sum(moves[i][1:5]) * 1.e6)
-                                 for i in (2, 5)])
+        self.assertEqual(stops, [round(moves[i][1] * 1.e6) for i in (2, 5)])
         for (t, v), (later, _) in zip(events, events[1:]):
             self.assertLess(t, later)
             if v:

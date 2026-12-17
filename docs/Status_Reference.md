@@ -320,8 +320,12 @@ fields in the `laser` object, accessible in macros as `printer.laser`.
   outside the active state and does not measure physical output.
 - `source` is `console` or `file` during a preview or motion session, otherwise
   `None`. Timed simulations have no G-code source.
-- `file_state` is `idle`, `running`, `paused`, `cancelled`, `complete`
+- `file_state` is `idle`, `running`, `pausing`, `paused`, `cancelled`, `complete`
   or `error`. Use `virtual_sdcard.progress` for the fraction read.
+  During `pausing`, synchronized motion and PWM can still be active.
+  A physical file becomes `paused` once planned motion has finished and
+  Klipper has disarmed. The byte cursor stays on a partially executed
+  line. Its programmed endpoint can differ from the stopped position.
 - `power_mode` is `off`, `constant` (M3) or `dynamic` (M4). `s_value` is
   the active S setting. `s_max` is the configured scale and `requested_power`
   is the S setting divided by that scale.
@@ -335,8 +339,9 @@ fields in the `laser` object, accessible in macros as `printer.laser`.
 - `last_move` is `None` before the first move, then a dictionary containing
   `command`, `position`, `duration`, mean `speed`, mean `power` and `mode`.
   Move history stays available until the next preview starts.
-- `simulation` is false while a PWM test or motion session is armed or active
-  and while stationary cancellation is awaiting confirmation.
+- `simulation` is false while a PWM test or motion session is armed or active,
+  while stationary cancellation is awaiting confirmation, and while a
+  physical file is paused. Use `motion_armed` to check motion authorization.
 - `motion_sync_enabled` indicates that the queued PWM driver is configured.
 - `continuous_motion` reports whether powered file moves may share lookahead.
   File progress, S, mode and position can reflect lines already read ahead.

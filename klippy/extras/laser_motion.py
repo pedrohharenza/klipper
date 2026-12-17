@@ -3,6 +3,13 @@
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import bisect, math
 
+# Keep file lookahead short enough for a controlled feed hold. These are
+# planner targets, not emergency stop timing guarantees.
+FILE_SLICE = .100
+# Keep a lead over motion_queuing's 700 ms background step generation.
+# Otherwise the background flush can force a stop between slices.
+FILE_AHEAD = .750
+
 # Limit queue growth on long ramps. Group complete PWM periods because
 # loading a new software PWM setting restarts the pulse on the MCU.
 def dynamic_updates(move, duration, cycle, feed, power):
@@ -51,6 +58,9 @@ class LaserMotion:
         self.start = self.end = self.duty = 0.
         self.updates = []
         self.offset = (0., 0.)
+        self.pausing = False
+        self.paused_position = None
+        self.partial_line = None
     def clock(self, now):
         return self.pwm.mcu.estimated_print_time(now)
     def busy(self, now):
@@ -74,6 +84,13 @@ class LaserMotion:
         th = self.check_axes()
         self.offset = (0., 0.)
         self.laser.program.position = tuple(th.get_position()[:2])
+    def check_resume(self):
+        th = self.check_axes()
+        if tuple(th.get_position()) != self.paused_position:
+            raise self.laser.gcode.error("Toolhead moved during laser pause")
+    def clear_pause(self):
+        self.pausing = False
+        self.paused_position = self.partial_line = None
     def drain(self):
         # Flush the remaining lookahead before waiting. Keep the SD worker
         # active until the final off event so cancellation still reaches us.
@@ -102,7 +119,8 @@ class LaserMotion:
             self.laser.refresh_motion()
         if not self.streaming:
             th.dwell(0.)
-            if not self.laser.motion_armed or self.printer.is_shutdown():
+            if (not self.laser.motion_armed or self.printer.is_shutdown()
+                or self.pausing):
                 return
             self.streaming = True
         self.pending += 1
@@ -114,6 +132,37 @@ class LaserMotion:
                 self.pending -= 1
             raise
         self.printer.send_event('toolhead:manual_move')
+    def _file_move(self, th, pos, target, feed, duty, dynamic):
+        # Validate the entire destination before submitting any part of it.
+        from toolhead import Move
+        move = Move(th, pos, target, feed)
+        th.get_kinematics().check_move(move)
+        count = max(1, int(math.ceil(move.min_move_t / FILE_SLICE)))
+        if count > 1 and duty:
+            # Do not synthesize powered segments shorter than one step.
+            if not self._enough_steps(th, pos, target, count):
+                raise self.laser.gcode.error("Laser feed too low for pause")
+        reactor = self.laser.reactor
+        for i in range(1, count + 1):
+            now = reactor.monotonic()
+            while (not self.pausing and self.laser.motion_armed
+                   and self.end > self.clock(now) + FILE_AHEAD):
+                now = reactor.pause(now + .025)
+            if self.pausing or not self.laser.motion_armed:
+                return
+            point = target
+            if i != count:
+                point = list(pos)
+                for axis in (0, 1):
+                    point[axis] += (target[axis] - pos[axis]) * i / count
+            self._queue(th, point, feed, duty, dynamic)
+        if self.streaming and (not self.continuous or not duty):
+            self.drain()
+    def _enough_steps(self, th, pos, target, count):
+        return any(abs(s.calc_position_from_coord(target)
+                       - s.calc_position_from_coord(pos))
+                   >= count * s.get_step_dist()
+                   for s in th.get_kinematics().get_steppers())
     def process(self, cmd):
         p = self.laser.program
         error = self.laser.gcode.error
@@ -140,20 +189,16 @@ class LaserMotion:
         # The preview's mean power uses estimated timing. Start from the
         # unscaled S request and apply the actual planner limits once.
         duty = p.s / p.s_max if cmd == 'G1' and p.mode != 'off' else 0.
-        if duty:
-            # A nonzero geometric move may still round to zero steps.
-            steppers = th.get_kinematics().get_steppers()
-            if not any(abs(s.calc_position_from_coord(target)
-                           - s.calc_position_from_coord(pos))
-                       >= s.get_step_dist() for s in steppers):
-                raise error("Powered move shorter than one step")
+        if duty and not self._enough_steps(th, pos, target, 1):
+            raise error("Powered move shorter than one step")
         # Bound the number of watchdog refreshes generated in one callback.
         if p.last_move['duration'] > 60.:
             raise error("Split laser moves longer than 60 seconds")
         self.planning = True
         try:
-            if self.continuous and self.laser.source == 'file' and duty:
-                self._queue(th, target, p.feed / 60., duty, p.mode == 'dynamic')
+            if self.laser.source == 'file':
+                self._file_move(th, pos, target, p.feed / 60., duty,
+                                p.mode == 'dynamic')
                 return
             # Prime a fresh queue, then flush just this one move. Read the
             # actual trapezoid after lookahead applies the kinematic limits.

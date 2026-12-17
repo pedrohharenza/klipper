@@ -122,10 +122,19 @@ motor step remains unverified.
 - [x] M4 pulses narrowed near the end of a short move and returned to baseline.
 - [ ] Compare PWM with actual step signals. Check M3 and M4 at rest,
   speed limiting and the timing of cutoff relative to motion completion.
-- [x] December 16, 20:29 — Mainsail Pause during synchronized file motion
+- [x] December 16, 20:29, before resumable pause — Mainsail Pause during synchronized file motion
   triggered the expected Klipper shutdown, `Interrupted powered laser motion`.
   The operator confirmed that physical motion and PWM both stopped.
   Cancel was unavailable in the UI and was not tested.
+- [x] December 16 — [Controlled file pause](../docs/G-Codes.md#pausing-a-synchronized-file)
+  showed X15.80 Y10.00 in Mainsail. The operator confirmed that the file
+  resumed correctly after explicit motion rearming and console RESUME.
+- [x] December 16 — The operator confirmed the marker fix on the Pi.
+  The paused file reported `simulation=false`, `motion_armed=False`,
+  `pwm_duty=0`, idle watchdog and no fault.
+- [x] December 16 — After explicit motion rearming, the Mainsail Resume
+  button continued the file from the paused position.
+- [ ] Measure pause latency to the last PWM edge on the scope.
 - [ ] Confirm motion and PWM stay off through recovery. Check that job
   cancellation and restart cannot replay a buffered move.
 - [ ] Review enclosure, eyewear rating, extraction, material suitability

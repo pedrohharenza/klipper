@@ -5,6 +5,7 @@ from . import laser_gcode, laser_motion, laser_watchdog
 
 PWM_DURATION = .250
 PWM_WATCHDOG = .500
+PAUSE_TIMEOUT = 2.
 
 class LaserPWM:
     def __init__(self, config, machine, cycle, queued, laser):
@@ -188,6 +189,8 @@ class Laser:
             self.sd.must_pause_work = True
         if self.file_state != 'paused':
             self.resume_remaining = None
+            if self.motion:
+                self.motion.clear_pause()
         self.source = None
         self.move_end = 0.
         if self.state in ('armed', 'active'):
@@ -196,10 +199,23 @@ class Laser:
             self.state = self._disarmed_state()
             self.reactor.update_timer(self.timer, self.reactor.NEVER)
     def _expire(self, eventtime):
+        if self.motion and self.motion.pausing:
+            self.printer.invoke_shutdown("Laser motion pause timed out")
+            return self.reactor.NEVER
         self._stop()
         return self.reactor.NEVER
     def pause_file(self):
-        if self.file_state == 'running' and not self.motion_armed:
+        if self.motion_armed and self.file_state == 'running':
+            # Let the SD worker finish only the already submitted trajectory.
+            # Keep the watchdog and fault handlers live until PWM ends.
+            if not self.motion.pausing:
+                self.motion.pausing = True
+                deadline = self.reactor.monotonic() + PAUSE_TIMEOUT
+                self.reactor.update_timer(self.timer,
+                                          min(deadline, self.arm_deadline))
+            self.sd.must_pause_work = True
+            return
+        if self.file_state == 'running':
             remaining = self.move_end - self.reactor.monotonic()
             self.resume_remaining = max(0., remaining)
             self.file_state = 'paused'
@@ -259,6 +275,11 @@ class Laser:
             raise gcmd.error("Laser arming expired")
     # Preview coordinates stay independent of the physical G-code position.
     def _begin(self, source, resume=False):
+        if self._motion_paused():
+            if not resume or not self.motion_armed:
+                raise self.gcode.error(
+                    "Rearm paused file with LASER_ARM MOTION=1")
+            self.motion.check_resume()
         if self.pwm_armed:
             self._stop()
             raise self.gcode.error("Disarm PWM before previewing")
@@ -279,6 +300,9 @@ class Laser:
         self.arm_deadline = base + self.arm_timeout
         self.reactor.update_timer(self.timer, self.arm_deadline)
     def refresh_motion(self):
+        if self.motion.pausing:
+            # Lookahead callbacks must not extend the pause deadline.
+            return
         now = self.reactor.monotonic()
         delay = max(0., self.motion.end - self.motion.clock(now))
         self.arm_deadline = now + delay + self.arm_timeout
@@ -286,7 +310,15 @@ class Laser:
     def _process(self, line):
         self._check_deadline(self.gcode)
         p = self.program
-        cmd = p.process(line)
+        if self.motion_armed and self.motion.partial_line is not None:
+            # The parser already applied this line. Parsing it again in
+            # G91 mode would add the relative displacement a second time.
+            if self.motion.partial_line != line:
+                raise self.gcode.error("Paused laser file changed")
+            self.motion.partial_line = None
+            cmd = p.last_move['command']
+        else:
+            cmd = p.process(line)
         if cmd is None:
             return
         duration = 0.
@@ -303,9 +335,43 @@ class Laser:
             self.power = p.s / p.s_max
         self._refresh(duration)
         return cmd
+    def _motion_paused(self):
+        return (self.motion is not None
+                and self.motion.paused_position is not None)
+    def _file_control(self, cmd):
+        # Printer macros may park, retract or restore a position. Only the
+        # native SD pause/resume protocol is appropriate for physical XY.
+        pr = self.printer.lookup_object('pause_resume', None)
+        if cmd in ('PAUSE', 'PAUSE_BASE', 'M25'):
+            if self._motion_paused():
+                return self.cmd_LASER_DISARM
+            return pr.cmd_PAUSE if pr else self.sd.cmd_M25
+        if self._motion_paused() and cmd in ('RESUME', 'RESUME_BASE', 'M24'):
+            if pr and pr.sd_paused:
+                return pr.cmd_RESUME
+            return self.sd.cmd_M24
+        if cmd in ('CANCEL_PRINT', 'CANCEL_PRINT_BASE'):
+            if pr:
+                return pr.cmd_CANCEL_PRINT
+            return lambda gcmd: self.sd.do_cancel()
     def console_handler(self, gcmd, handler):
         # Klipper tokenizes a standalone S word as a command (e.g. S250).
         cmd = gcmd.get_command()
+        if (self._motion_paused()
+            or (self.motion_armed and self.source == 'file')):
+            control = self._file_control(cmd)
+            if control is not None:
+                return control
+            if self._motion_paused():
+                if cmd in ('LASER_ARM', 'LASER_DISARM', 'LASER_OFF',
+                           'M5', 'M05', 'M112', 'M105', 'M114', 'M27',
+                           'M18', 'M84', 'TURN_OFF_HEATERS', 'GET_POSITION',
+                           'STATUS', 'GET_MACHINE_MODE', 'GET_MACHINE_SAFETY',
+                           'GET_LASER_STATUS', 'RESTART', 'FIRMWARE_RESTART',
+                           'SAVE_GCODE_STATE', 'DISARM_LASER', 'SAFETY_STATUS',
+                           ''):
+                    return handler
+                raise gcmd.error("Resume or cancel the paused laser file first")
         if self.motion_armed:
             if cmd in ('PAUSE', 'M25', 'CANCEL_PRINT'):
                 # Stop even if pause_resume is absent or a macro replaces it.
@@ -390,6 +456,8 @@ class Laser:
         if self.sd.file_position and not resume:
             raise self.gcode.error("Start a new laser file from byte zero")
         self._begin('file', resume)
+        if self.motion_armed:
+            self.motion.paused_position = None
         self.file_state = 'running'
         if resume and self.resume_remaining:
             self.power = self.program.last_move['power']
@@ -404,22 +472,42 @@ class Laser:
             raise self.gcode.error("Laser preview interrupted")
         self.resume_remaining = None
         try:
-            self._process(line)
+            cmd = self._process(line)
+            if (self.motion_armed and self.motion.pausing
+                and cmd in ('G0', 'G1')):
+                pos = self.motion.check_axes().get_position()
+                if any(pos[i] != self.program.position[i] + self.motion.offset[i]
+                       for i in (0, 1)):
+                    # Keep the SD cursor on the incomplete source line.
+                    self.motion.partial_line = line
+                    self.sd.set_file_position(self.sd.file_position)
         except self.gcode.error as e:
             self._set_fault(str(e))
             raise
         if self.motion_armed:
-            if self.motion.streaming:
-                return
-            now = self.reactor.monotonic()
-            while self.motion.busy(now) and not self.sd.must_pause_work:
-                now = self.reactor.pause(now + .025)
             return
         self.wait_preview_move()
     def finish_moves(self):
         if self.motion_armed and self.motion.streaming:
             self.motion.drain()
     def end_file(self):
+        if (self.motion_armed and self.motion.pausing
+            and self.sd.current_file is not None):
+            try:
+                self.finish_moves()
+                if not self.motion_armed:
+                    return
+                th = self.motion.check_axes()
+                self.motion.paused_position = tuple(th.get_position())
+                self.motion.pausing = False
+                self.file_state = 'paused'
+                self._stop()
+                self.gcode.respond_info(
+                    "Laser file paused and disarmed. To continue, use "
+                    "LASER_ARM MOTION=1 then RESUME.")
+            except Exception:
+                self._set_fault("Unable to pause laser motion")
+            return
         if self.file_state == 'running':
             if self.sd.current_file is not None:
                 self._set_fault("Laser preview interrupted")
@@ -430,7 +518,9 @@ class Laser:
     def cmd_LASER_ARM(self, gcmd):
         pwm = gcmd.get_int('PWM', 0, minval=0, maxval=1)
         motion = gcmd.get_int('MOTION', 0, minval=0, maxval=1)
-        resume = not (pwm or motion) and self.file_state == 'paused'
+        resume = self.file_state == 'paused'
+        if resume and (pwm or bool(motion) != self._motion_paused()):
+            raise gcmd.error("Rearm with the same mode as the paused file")
         self._check_ready(gcmd, 'idle', resume)
         if pwm and not self.pwm:
             raise gcmd.error("Laser PWM is disabled")
@@ -439,7 +529,10 @@ class Laser:
         if motion:
             if not self.motion:
                 raise gcmd.error("Laser motion sync is disabled")
-            self.motion.check_axes()
+            if resume:
+                self.motion.check_resume()
+            else:
+                self.motion.check_axes()
         if pwm or motion:
             self.watchdog.start()
         self.motion_armed = bool(motion)
@@ -458,7 +551,9 @@ class Laser:
         self.state = 'idle'
         self.cmd_GET_MACHINE_SAFETY(gcmd)
     def _simulation(self):
-        return not (self.pwm_armed or self.motion_armed
+        # Disarming a physical file does not turn its checkpoint into a
+        # preview. Its parsed endpoint can be ahead of the stopped axes.
+        return not (self.pwm_armed or self.motion_armed or self._motion_paused()
                     or (self.pwm and self.pwm.stopping))
     cmd_GET_MACHINE_SAFETY_help = "Report laser safety status"
     def cmd_GET_MACHINE_SAFETY(self, gcmd):
@@ -486,8 +581,11 @@ class Laser:
             clock = self.motion.clock(eventtime)
             moving = self.motion.start <= clock < self.motion.end
             duty = self.motion.duty_at(clock) if moving else 0.
+        file_state = self.file_state
+        if self.motion and self.motion.pausing:
+            file_state = 'pausing'
         return {'state': self.state, 'simulated_power': power,
-                'source': self.source, 'file_state': self.file_state,
+                'source': self.source, 'file_state': file_state,
                 'power_mode': p.mode if self.source else 'off',
                 's_value': p.s if self.source else 0., 's_max': p.s_max,
                 'requested_power': requested, 'preview_speed': speed,

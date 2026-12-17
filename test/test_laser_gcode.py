@@ -213,6 +213,7 @@ class PreviewTest(ModeFixture):
         # Yield to the worker when do_pause waits for it to stop.
         self.reactor.pause.side_effect = self.sd.work_handler
         self.run_cmd('PAUSE')
+        self.assertTrue(self.status()['simulation'])
         with self.assertRaisesRegex(gcode.CommandError, 'armed'):
             self.run_cmd('RESUME')
         self.run_cmd('LASER_ARM\nRESUME')

@@ -24,6 +24,9 @@ can synchronize constant M3 or speed-dependent M4 power with real G1
 moves. It requires separate configuration and explicit motion arming.
 Virtual SD files can opt into `continuous_motion` to let Klipper plan
 consecutive powered segments together. Console moves remain separate.
+[Pausing a synchronized file](docs/G-Codes.md#pausing-a-synchronized-file)
+lets queued motion and PWM finish before disarming. Resume requires
+explicit motion rearming. Use emergency stop for an immediate interruption.
 Keep the laser disconnected until hardware validation is complete.
 Physical PWM now requires [MCU watchdog support](docs/Config_Reference.md#laser).
 Build and flash the updated controller firmware before electrical tests.

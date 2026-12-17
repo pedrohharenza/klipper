@@ -134,8 +134,18 @@ throughout. Software tests cannot verify the electrical state of PC0.
       idle, G0, M5 and move completion leave PWM off. Check a move longer
       than 500 ms. Compare M3 and M4 on the same path. Verify M4 ramps
       up and down, respects speed limits, and is off at rest. Verify
-      interruption during a powered move requests
-      shutdown and clears queued output.
+      cancellation during a powered move requests shutdown and clears
+      queued output.
+- [ ] Keep the module disconnected for the
+      [file pause test](../docs/G-Codes.md#pausing-a-synchronized-file).
+      Pause midway through a long G1. Measure time to the last PWM edge,
+      check the axes stop without parking, and verify no later pulses
+      while paused. Confirm Resume alone and simulation arming fail.
+      Rearm motion explicitly and resume. Verify the remaining path runs
+      once, including a relative move, with no skip or repeated segment.
+      Repeat during G0, at EOF, and with continuous motion enabled.
+      Cancel a paused job and verify it cannot resume. Check that interlock
+      and watchdog faults still interrupt the pause.
 - [ ] With the module disconnected, enable `continuous_motion` and compare
       consecutive straight segments and corners. Check M3 continuity, M4
       duty during cornering, and zero output during travel and after EOF.
