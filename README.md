@@ -30,6 +30,9 @@ consecutive powered segments together. Console moves remain separate.
 [Pausing a synchronized file](docs/G-Codes.md#pausing-a-synchronized-file)
 lets queued motion and PWM finish before disarming. Resume requires
 explicit motion rearming. Use emergency stop for an immediate interruption.
+Synchronized laser files are checked against homed XY limits before
+motion, including travel moves and work offsets. Allow temporary disk
+space for a checked copy. Verify fixture and material clearance separately.
 Keep the laser disconnected until hardware validation is complete.
 Physical PWM now requires [MCU watchdog support](docs/Config_Reference.md#laser).
 Build and flash the updated controller firmware before electrical tests.

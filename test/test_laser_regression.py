@@ -122,16 +122,13 @@ class LaserJobTest(MotionFixture):
         self.assertGreater(self.beats, beats)
 
     def test_file_error_then_recovery(self):
-        self.run_file('M3 S51\nG1 X12\nM5\nG1 X13 E1\nM3 S255\nG1 X40')
-        self.assertEqual(self.laser.state, 'fault')
-        self.assertEqual(self.sd.print_stats.state, 'error')
-        self.assertEqual(self.th.get_position()[0], 12.)
-        self.assertEqual(self.events()[-1][1], 0)
+        with self.assertRaisesRegex(gcode.CommandError, 'preflight line 4'):
+            self.run_file('M3 S51\nG1 X12\nM5\nG1 X13 E1\nM3 S255\nG1 X40')
+        self.assertEqual(self.laser.state, 'idle')
+        self.assertEqual(self.th.get_position()[0], 10.)
+        self.assertFalse(self.events())
         self.assertEqual(self.guard.status(), 'idle')
         self.printer.invoke_shutdown.assert_not_called()
-        with self.assertRaises(gcode.CommandError):
-            self.run_cmd('LASER_ARM MOTION=1')
-        self.run_cmd('SDCARD_RESET_FILE\nRESET_MACHINE_FAULT')
         self.run_file('M3 S102\nG1 X14')
         self.check_complete()
         self.assertEqual(self.events()[-2][1], 400)

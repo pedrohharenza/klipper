@@ -480,17 +480,61 @@ class MotionTest(MotionFixture):
         self.assertAlmostEqual(self.pin.set_pwm.call_args.args[0], 104.27)
         self.printer.invoke_shutdown.assert_not_called()
 
-    def test_continuous_interrupted_lookahead(self):
+    def test_preflight_checks_travel_after_engraving(self):
+        self.laser.program.g54_origin = (25., 10.)
+        with self.assertRaisesRegex(gcode.CommandError, 'line 8: X=201'):
+            self.run_file('G54\nG0 X0 Y0\nM3 S100\nG1 X10\nM5\n'
+                          'G92 X0\nG92.1\nG0 X176')
+        self.assertIsNone(self.sd.work_timer)
+        self.th.trapq_append.assert_not_called()
+        self.pin.set_pwm.assert_not_called()
+        self.assertFalse(self.laser.motion_armed)
+
+    def test_preflight_relative_from_toolhead(self):
+        with self.assertRaisesRegex(gcode.CommandError, 'line 3: Y=-1'):
+            self.run_file('G91\nG1 Y1\nG0 Y-22')
+        self.th.trapq_append.assert_not_called()
+
+    def test_preflight_does_not_extend_arming(self):
+        def expire(when):
+            return self.advance(self.laser.arm_deadline)
+        self.reactor.pause.side_effect = expire
+        with self.assertRaisesRegex(gcode.CommandError, 'arming expired'):
+            self.run_file('; comment\n' * 256 + 'G1 X30')
+        self.assertFalse(self.laser.motion_armed)
+        self.assertIsNone(self.sd.work_timer)
+        self.th.trapq_append.assert_not_called()
+
+    def test_preflight_requires_snapshot(self):
+        with patch('tempfile.TemporaryFile', side_effect=OSError('disk full')):
+            with self.assertRaisesRegex(gcode.CommandError, 'disk full'):
+                self.run_file('G1 X30')
+        self.assertFalse(self.laser.motion_armed)
+        self.assertIsNone(self.sd.work_timer)
+        self.th.trapq_append.assert_not_called()
+
+    def test_preflight_executes_checked_copy(self):
+        path = self.path.with_name('xy.gcode')
+        path.write_text('G0 X0 Y200 F1200')
+        self.run_cmd('LASER_ARM MOTION=1\nSDCARD_PRINT_FILE FILENAME=xy.gcode')
+        path.write_text('G0 X45 Y50 F1200')
+        self.sd.work_handler(100.)
+        self.assertEqual(self.th.get_position()[:2], [0., 200.])
+
+    def test_continuous_invalid_late_line(self):
         self.laser.motion.continuous = True
-        self.run_file('M3 S300\nG1 X11\nG1 Z1')
+        with self.assertRaisesRegex(gcode.CommandError, 'preflight line 3'):
+            self.run_file('M3 S300\nG1 X11\nG1 Z1')
         self.assertEqual(self.laser.file_state, 'error')
-        self.printer.invoke_shutdown.assert_called_once()
+        self.th.trapq_append.assert_not_called()
+        self.printer.invoke_shutdown.assert_not_called()
         self.assertFalse(self.laser.motion_armed)
         self.pin.set_pwm.assert_not_called()
 
     def test_continuous_invalid_first_target(self):
         self.laser.motion.continuous = True
-        self.run_file('M3 S300\nG1 X300')
+        with self.assertRaisesRegex(gcode.CommandError, 'line 2: X=300'):
+            self.run_file('M3 S300\nG1 X300')
         self.assertEqual(self.laser.file_state, 'error')
         self.assertEqual(self.laser.motion.pending, 0)
         self.printer.invoke_shutdown.assert_not_called()

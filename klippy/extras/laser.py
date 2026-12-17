@@ -1,7 +1,16 @@
 # Laser simulation, stationary PWM testing and synchronized XY motion
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
+import copy, io, tempfile
 from . import laser_gcode, laser_motion, laser_watchdog
+
+
+class CheckedLaserFile(io.TextIOWrapper):
+    # Preserve the selected filename for virtual SD status and recovery.
+    @property
+    def name(self):
+        return self.source_name
+
 
 AIM_PREVIEW_DURATION = 5.
 PWM_DURATION = .250
@@ -470,12 +479,72 @@ class Laser:
         if not starting or self.state != 'armed':
             self.cancel_file()
         self.file_state = 'idle'
+    def _check_file(self, source, snapshot, program, limits):
+        source.seek(0)
+        for number, line in enumerate(source, 1):
+            try:
+                # The SD worker splits on LF only.
+                if line.endswith('\r'):
+                    raise self.gcode.error("Expected LF or CRLF")
+                snapshot.write(line)
+                if program.process(line) in ('G0', 'G1'):
+                    for i, axis in enumerate('XY'):
+                        pos = program.position[i]
+                        low, high = limits[i]
+                        if not low <= pos <= high:
+                            raise self.gcode.error(
+                                "%s=%.9g outside [%.9g, %.9g] mm"
+                                % (axis, pos, low, high))
+            except self.gcode.error as e:
+                raise self.gcode.error("Laser preflight line %d: %s"
+                                       % (number, e))
+            if not number % 256:
+                self.reactor.pause(self.reactor.NOW)
+                self._check_ready(self.gcode, 'armed')
+        snapshot.seek(0)
+    def _preflight(self):
+        self._check_ready(self.gcode, 'armed')
+        th = self.motion.check_axes()
+        start = tuple(th.get_position()[:2])
+        limits = th.get_kinematics().limits[:2]
+        program = copy.copy(self.program)
+        program.reset()
+        program.position = start
+        source = self.sd.current_file
+        # Use the SD executor for disk access. Execute only the checked
+        # bytes, even if the original changes during a pause.
+        executor = self.sd.executor
+        raw = executor.submit(tempfile.TemporaryFile, buffering=0)
+        snapshot = CheckedLaserFile(io.BufferedRandom(executor.wrap_obj(raw)),
+                                    encoding='utf-8', newline='')
+        snapshot.source_name = source.name
+        try:
+            self._check_file(source, snapshot, program, limits)
+            if (not self.motion_armed or self.sd.current_file is not source
+                or self.program.g54_origin != program.g54_origin
+                or tuple(th.get_position()[:2]) != start
+                or th.get_kinematics().limits[:2] != limits):
+                raise self.gcode.error("Laser setup changed during preflight")
+            self.sd.current_file = snapshot
+        finally:
+            if self.sd.current_file is not snapshot:
+                snapshot.close()
+        source.close()
     def start_file(self):
         if self.sd.current_file is None:
             raise self.gcode.error("No laser file selected")
         resume = self.file_state == 'paused'
         if self.sd.file_position and not resume:
             raise self.gcode.error("Start a new laser file from byte zero")
+        if self.motion_armed and not resume:
+            try:
+                self._preflight()
+            except Exception as e:
+                self._stop()
+                self.file_state = 'error'
+                if isinstance(e, self.gcode.error):
+                    raise
+                raise self.gcode.error("Laser preflight failed: %s" % e)
         self._begin('file', resume)
         if self.motion_armed:
             self.motion.paused_position = None

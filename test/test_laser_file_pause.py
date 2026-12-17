@@ -113,9 +113,8 @@ class FilePauseTest(MotionFixture):
         self.pin.set_pwm.reset_mock()
         self.run_cmd('LASER_ARM MOTION=1\nRESUME')
         self.sd.work_handler(self.reactor.monotonic())
-        self.assertEqual(self.laser.file_state, 'error')
-        self.assertEqual(self.laser.fault, 'Paused laser file changed')
-        self.pin.set_pwm.assert_not_called()
+        self.assertEqual(self.laser.file_state, 'complete')
+        self.assertEqual(self.th.get_position()[0], 80.)
 
     def test_pause_again_disarms_without_losing_progress(self):
         self.pause_job('M3 S250\nG1 X80 F600')
@@ -199,7 +198,8 @@ class FilePauseTest(MotionFixture):
         self.printer.invoke_shutdown.assert_called_once()
 
     def test_invalid_target_rejected_before_first_slice(self):
-        self.run_file('M3 S300\nG1 X201 F600')
+        with self.assertRaisesRegex(gcode.CommandError, 'line 2: X=201'):
+            self.run_file('M3 S300\nG1 X201 F600')
         self.assertEqual(self.laser.file_state, 'error')
         self.th.trapq_append.assert_not_called()
         self.pin.set_pwm.assert_not_called()

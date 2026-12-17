@@ -999,8 +999,14 @@ and the Mainsail `ARM_LASER` macro still select simulation.
 Use `LASER_ARM MOTION=1` to authorize one motion session. Check
 `GET_LASER_STATUS` for `motion_armed=True`. Start a reviewed file from
 Mainsail within the arming window or issue individual console commands.
-File lines are validated as they run. An invalid line can occur after
-earlier moves have already run. Start files at byte zero.
+Start files at byte zero. Before any file motion, Klipper parses the
+entire file from the current XY position and checks every G0 and G1
+endpoint against the homed XY limits, including unpowered travel.
+An invalid line or out-of-range target rejects the job and disarms motion.
+The scan needs temporary space for a copy of the file and must finish
+within the arming window. Paused jobs resume from the checked copy.
+Runtime planner and safety checks still apply. Individual console
+commands are checked as they arrive.
 
 - Coordinates start at the current machine XY position in absolute mm.
   G54, G90, G91, G92 and G92.1 apply within the session. Z and extrusion are excluded.
