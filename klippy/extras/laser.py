@@ -1,8 +1,8 @@
 # Laser simulation, stationary PWM testing and synchronized XY motion
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
-import copy, io, tempfile
-from . import laser_gcode, laser_motion, laser_watchdog
+import copy, io, os, tempfile
+from . import laser_estimate, laser_gcode, laser_motion, laser_watchdog
 
 
 class CheckedLaserFile(io.TextIOWrapper):
@@ -91,6 +91,7 @@ class Laser:
         self.program = laser_gcode.LaserProgram(config, gcode.error)
         self.source = self.sd = None
         self.file_state = 'idle'
+        self.file_estimate = None
         self.move_end = 0.
         self.resume_remaining = None
         self.arm_timeout = config.getfloat('arm_timeout', 60.)
@@ -160,6 +161,8 @@ class Laser:
             and config.has_section('virtual_sdcard')):
             self.sd = printer.load_object(config, 'virtual_sdcard')
             self.sd.preview = self
+            gcode.register_command('LASER_ESTIMATE', self.cmd_LASER_ESTIMATE,
+                                   desc=self.cmd_LASER_ESTIMATE_help)
         else:
             for event in ('virtual_sdcard:reset_file', 'virtual_sdcard:start'):
                 printer.register_event_handler(event, self._stop)
@@ -479,15 +482,55 @@ class Laser:
         if not starting or self.state != 'armed':
             self.cancel_file()
         self.file_state = 'idle'
-    def _check_file(self, source, snapshot, program, limits):
+    cmd_LASER_ESTIMATE_help = "Estimate synchronized laser file time while idle"
+    def cmd_LASER_ESTIMATE(self, gcmd):
+        from .virtual_sdcard import VALID_GCODE_EXTS
+        self._check_ready(gcmd, 'idle')
+        if self.machine.kin not in ('cartesian', 'corexy'):
+            raise gcmd.error("Laser estimates require cartesian or corexy")
+        self.file_estimate = None
+        filename = gcmd.get('FILENAME').lstrip('/')
+        root = os.path.realpath(self.sd.sdcard_dirname)
+        try:
+            path = os.path.realpath(os.path.join(root, filename))
+            if (os.path.commonpath([root, path]) != root
+                or path.rsplit('.', 1)[-1] not in VALID_GCODE_EXTS
+                or not os.path.isfile(path)):
+                raise gcmd.error("Expected a virtual SD G-code file")
+            th = self.printer.lookup_object('toolhead')
+            limits = th.get_kinematics().limits[:2]
+            if any(low > high for low, high in limits):
+                # Unhomed axes have no usable bounds for a dry run.
+                limits = None
+            executor = self.sd.executor
+            raw = executor.submit(io.open, path, 'rb', buffering=0)
+            stream = io.BufferedReader(executor.wrap_obj(raw))
+            with io.TextIOWrapper(stream, encoding='utf-8', newline='') as f:
+                result = self._check_file(f, None, th, limits, filename)
+        except (OSError, ValueError) as e:
+            raise gcmd.error("Unable to estimate laser file: %s" % e)
+        self._check_ready(gcmd, 'idle')
+        self.file_estimate = result
+        gcmd.respond_info("Estimated laser motion: %.3f seconds (%d moves,"
+                          " %d queue starts, continuous_motion=%s)"
+                          % (result['seconds'], result['moves'],
+                             result['queue_starts'], result['continuous']))
+    def _check_file(self, source, snapshot, th, limits, filename):
+        estimate = laser_estimate.FileEstimate(
+            th, bool(self.motion and self.motion.continuous))
+        program = copy.copy(self.program)
+        program.reset()
+        start = program.position = estimate.position[:2]
         source.seek(0)
         for number, line in enumerate(source, 1):
             try:
                 # The SD worker splits on LF only.
                 if line.endswith('\r'):
                     raise self.gcode.error("Expected LF or CRLF")
-                snapshot.write(line)
-                if program.process(line) in ('G0', 'G1'):
+                if snapshot is not None:
+                    snapshot.write(line)
+                cmd = program.process(line)
+                if limits is not None and cmd in ('G0', 'G1'):
                     for i, axis in enumerate('XY'):
                         pos = program.position[i]
                         low, high = limits[i]
@@ -495,21 +538,26 @@ class Laser:
                             raise self.gcode.error(
                                 "%s=%.9g outside [%.9g, %.9g] mm"
                                 % (axis, pos, low, high))
+                estimate.process(cmd, program)
             except self.gcode.error as e:
                 raise self.gcode.error("Laser preflight line %d: %s"
                                        % (number, e))
             if not number % 256:
                 self.reactor.pause(self.reactor.NOW)
-                self._check_ready(self.gcode, 'armed')
-        snapshot.seek(0)
+                state = 'armed' if snapshot is not None else 'idle'
+                self._check_ready(self.gcode, state)
+        estimate.drain()
+        return {'filename': filename,
+                'seconds': round(estimate.seconds, 6), 'moves': program.moves,
+                'start_position': start,
+                'queue_starts': estimate.runs, 'continuous': estimate.continuous,
+                'g54_origin': program.g54_origin}
     def _preflight(self):
         self._check_ready(self.gcode, 'armed')
         th = self.motion.check_axes()
         start = tuple(th.get_position()[:2])
         limits = th.get_kinematics().limits[:2]
-        program = copy.copy(self.program)
-        program.reset()
-        program.position = start
+        self.file_estimate = None
         source = self.sd.current_file
         # Use the SD executor for disk access. Execute only the checked
         # bytes, even if the original changes during a pause.
@@ -519,13 +567,17 @@ class Laser:
                                     encoding='utf-8', newline='')
         snapshot.source_name = source.name
         try:
-            self._check_file(source, snapshot, program, limits)
+            filename = os.path.relpath(source.name, self.sd.sdcard_dirname)
+            result = self._check_file(source, snapshot, th, limits, filename)
+            snapshot.seek(0)
             if (not self.motion_armed or self.sd.current_file is not source
-                or self.program.g54_origin != program.g54_origin
+                or start != result['start_position']
+                or self.program.g54_origin != result['g54_origin']
                 or tuple(th.get_position()[:2]) != start
                 or th.get_kinematics().limits[:2] != limits):
                 raise self.gcode.error("Laser setup changed during preflight")
             self.sd.current_file = snapshot
+            self.file_estimate = result
         finally:
             if self.sd.current_file is not snapshot:
                 snapshot.close()
@@ -748,6 +800,7 @@ class Laser:
                 'aim_preview_timeout': AIM_PREVIEW_DURATION,
                 'preview_resume_remaining': self.resume_remaining,
                 'move_count': p.moves, 'preview_duration': p.duration,
+                'file_estimate': self.file_estimate,
                 'last_move': p.last_move,
                 'armed': self.state in ('armed', 'active'),
                 'arm_timeout': self.arm_timeout, 'interlock': self.interlock,
@@ -780,6 +833,9 @@ class Laser:
     def cmd_GET_LASER_STATUS(self, gcmd):
         status = self.get_status(self.reactor.monotonic())
         status['simulation'] = str(status['simulation']).lower()
+        estimate = self.file_estimate
+        status['estimated_seconds'] = (estimate['seconds']
+                                       if estimate else None)
         gcmd.respond_info("simulation=%(simulation)s state=%(state)s"
                           " pwm_enabled=%(pwm_enabled)s pwm_duty=%(pwm_duty)g"
                           " motion_sync_enabled=%(motion_sync_enabled)s"
@@ -792,6 +848,7 @@ class Laser:
                           " min_pwm_strategy=%(min_pwm_strategy)s"
                           " moving=%(moving)s file_state=%(file_state)s"
                           " moves=%(move_count)d seconds=%(preview_duration)g"
+                          " estimated_seconds=%(estimated_seconds)s"
                           " fault=%(fault)s" % status)
 
 def load_config(config):

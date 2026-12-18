@@ -10,6 +10,19 @@ FILE_SLICE = .100
 # Keep a lead over motion_queuing's 700 ms background step generation.
 # Otherwise the background flush can force a stop between slices.
 FILE_AHEAD = .750
+FILE_POLL = .025
+FILE_STOPS = ('G54', 'G92', 'G92.1', 'M2', 'M30')
+
+def file_slices(move):
+    return max(1, int(math.ceil(move.min_move_t / FILE_SLICE)))
+
+def file_points(pos, target, count):
+    for i in range(1, count):
+        point = list(pos)
+        for axis in (0, 1):
+            point[axis] += (target[axis] - pos[axis]) * i / count
+        yield point
+    yield target
 
 # Limit queue growth on long ramps. Group complete PWM periods because
 # loading a new software PWM setting restarts the pulse on the MCU.
@@ -111,7 +124,7 @@ class LaserMotion:
         reactor = self.laser.reactor
         now = reactor.monotonic()
         while self.streaming and self.busy(now):
-            now = reactor.pause(now + .025)
+            now = reactor.pause(now + FILE_POLL)
         self.streaming = False
     def _queue(self, th, target, feed, duty, dynamic):
         # Snapshot modal state now. Lookahead may resolve the move many
@@ -147,24 +160,19 @@ class LaserMotion:
         if not move.move_d:
             return
         th.get_kinematics().check_move(move)
-        count = max(1, int(math.ceil(move.min_move_t / FILE_SLICE)))
+        count = file_slices(move)
         if count > 1 and duty:
             # Do not synthesize powered segments shorter than one step.
             if not self._enough_steps(th, pos, target, count):
                 raise self.laser.gcode.error("Laser feed too low for pause")
         reactor = self.laser.reactor
-        for i in range(1, count + 1):
+        for point in file_points(pos, target, count):
             now = reactor.monotonic()
             while (not self.pausing and self.laser.motion_armed
                    and self.end > self.clock(now) + FILE_AHEAD):
-                now = reactor.pause(now + .025)
+                now = reactor.pause(now + FILE_POLL)
             if self.pausing or not self.laser.motion_armed:
                 return
-            point = target
-            if i != count:
-                point = list(pos)
-                for axis in (0, 1):
-                    point[axis] += (target[axis] - pos[axis]) * i / count
             self._queue(th, point, feed, duty, dynamic)
         if self.streaming and not self.continuous:
             self.drain()
@@ -178,8 +186,7 @@ class LaserMotion:
         error = self.laser.gcode.error
         # If the background flush consumed the queue during a file read,
         # its final off event is committed. Start a new run after that stop.
-        if self.streaming and (not self.pending
-                               or cmd in ('G54', 'G92', 'G92.1', 'M2', 'M30')):
+        if self.streaming and (not self.pending or cmd in FILE_STOPS):
             self.drain()
             if not self.laser.motion_armed:
                 return
