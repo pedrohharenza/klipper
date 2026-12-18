@@ -118,9 +118,8 @@ class Laser:
         sync = config.getboolean('enable_motion_sync', False)
         continuous = config.getboolean('continuous_motion', False)
         self.enable_aim = config.getboolean('enable_aim', False)
-        if self.enable_aim and (not sync or pin is None):
-            raise config.error("enable_aim requires enable_motion_sync"
-                               " and interlock_pin")
+        if self.enable_aim and not sync:
+            raise config.error("enable_aim requires enable_motion_sync")
         if continuous and not sync:
             raise config.error("continuous_motion requires enable_motion_sync")
         if sync and not enabled:
@@ -696,8 +695,8 @@ class Laser:
             raise gcmd.error("Home X and Y before aiming")
         duty = percent / 100.
         if motion:
-            if not self.enable_aim or self.interlock != 'closed':
-                raise gcmd.error("Aiming disabled or interlock not closed")
+            if not self.enable_aim:
+                raise gcmd.error("Aiming disabled")
             self.motion.check_axes()
             # Consume the fresh motion arm. No trajectory may be queued
             # while the ordered stationary start/end/cancel path owns PWM.

@@ -171,6 +171,18 @@ class EstimateTest(MotionFixture):
         self.pin.set_pwm.assert_not_called()
 
 
+class AimWithoutInterlockTest(MotionFixture):
+    laser_options = 'enable_aim: True\n'
+
+    def test_stationary_pulse(self):
+        self.run_cmd('LASER_ARM MOTION=1\nLASER_AIM PERCENT=0.5 MOTION=1')
+        self.assertEqual(self.laser.interlock, 'unconfigured')
+        sends = self.laser.pwm.output_cmd.send.call_args_list
+        self.assertEqual([c.args[0] for c in sends],
+                         [[7, 100100000, 5], [7, 100350000, 0]])
+        self.th.trapq_append.assert_not_called()
+
+
 class AimTest(MotionFixture):
     laser_options = 'enable_aim: True\ninterlock_pin: PA1\n'
 
