@@ -185,10 +185,10 @@ Add the following section to a configuration that already has
 #   Requires enable_motion_sync, interlock_pin and MCU laser_cancel
 #   support. The 250 ms stationary limit is fixed. Preview needs no PWM.
 #continuous_motion: False
-#   Requires enable_motion_sync. Plan consecutive powered G1 moves
-#   together in explicitly motion-armed virtual SD jobs. Default False
-#   keeps the full stop between moves. Console and preview behavior
-#   is unchanged.
+#   Requires enable_motion_sync. Plan engraving and laser-off travel
+#   together in explicitly motion-armed virtual SD jobs. PWM switches
+#   at the planned boundaries. Default False keeps the full stop between
+#   moves. Console and preview behavior is unchanged.
 #pwm_cycle_time: 0.001
 #   MCU software PWM period in seconds, from 0.001 to 0.025.
 #   The 1 kHz default is a test setting. Verify the board independently.

@@ -1084,18 +1084,25 @@ Set `continuous_motion: True` in `[laser]` with both PWM and motion sync
 enabled. Restart and follow the same disconnected motion test procedure.
 This option applies only to virtual SD files started with `LASER_ARM MOTION=1`.
 
-Klipper plans consecutive powered G1 moves together. Straight segments
+Klipper plans powered G1 moves and laser-off travel together. Straight segments
 can maintain speed through a join. The planner slows down for corners and
 can stop at reversals. M3 holds the same requested duty across a join
 unless the power setting changes. M4 follows each segment's planned speed,
 including its entry and exit speeds. Feed and power changes apply to the
 following motion, including changes on a G1 line.
 
-G0, S0, M5, G54, G92, G92.1 and program or file end finish the current powered path
-and wait for output to turn off. If lookahead runs out of moves, the next
-path starts from rest. File progress can lead physical motion while moves
-are buffered. Cancelling pending powered moves requests shutdown even
-if the first pulse has yet to run. Pause lets queued moves finish.
+G0 and unpowered G1 moves keep PWM off throughout travel. Klipper schedules
+zero duty at the end of the preceding burn and restores power at the start
+of the next powered move. In a file, S0, M4 S0 and M5 do not force a
+motion stop. M5 still clears the mode and power until another M3 or M4.
+Power commands alone add no cooling time. For a cooling interval, include
+an actual laser-off travel move. Console M5 still ends the session.
+
+G54, G92, G92.1 and program or file end finish the queued motion. If
+lookahead runs out of moves, the next path starts from rest. File progress
+can lead physical motion while moves are buffered. Cancelling pending
+powered moves requests shutdown even if the first pulse has yet to run.
+Pause lets queued moves finish.
 
 #### LASER_DISARM
 

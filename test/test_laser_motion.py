@@ -471,7 +471,104 @@ class MotionTest(MotionFixture):
         for i in (0, 2, 4):
             self.assertAlmostEqual(events[i][0], moves[i][0])
             self.assertAlmostEqual(events[i+1][0], moves[i][1])
-            self.assertLess(events[i+1][0], moves[i+1][0])
+        for previous, current in zip(moves, moves[1:]):
+            self.assertAlmostEqual(previous[1], current[0])
+            self.assertGreater(current[2], 0.)
+
+    def test_continuous_dynamic_off_boundaries(self):
+        self.laser.motion.continuous = True
+        events = self.queued_events(
+            'M4 S400\nG1 X11 F600\nS0\nG1 X12\nG1 X13 S400\n'
+            'M4 S0\nG1 X14\nG1 X15 S400\nM5\nG1 X16 S0\n'
+            'M4 S0\nG1 X17 S400')
+        self.assertEqual(self.laser.file_state, 'complete')
+        moves = self.file_spans(*[(x, 20.) for x in range(10, 17)])
+        for previous, current in zip(moves, moves[1:]):
+            self.assertAlmostEqual(previous[1], current[0])
+            self.assertAlmostEqual(current[2], 10.)
+        # Check the actual queued MCU clocks, including the final off edge.
+        edges = [(clock, ticks) for _, _, clock, ticks in events]
+        self.assertEqual([t for t, v in edges if not v],
+                         [round(end * 1.e6) for _, end, _ in moves[::2]])
+        for start, end, _ in moves[1::2]:
+            first, last = round(start * 1.e6), round(end * 1.e6)
+            self.assertFalse(any(first <= t < last and v for t, v in edges))
+            self.assertIn((last, 400), edges)
+
+    def test_continuous_hatch_return(self):
+        self.laser.motion.continuous = True
+        self.run_file('M4 S0\nG1 X11 F600 S300\nM5\nG1 X10 Y20.05 F600 S0\n'
+                      'M4 S0\nG1 X11 F600 S300\nM5')
+        self.assertEqual(self.laser.file_state, 'complete')
+        first, travel, last = self.file_spans((10., 20.), (11., 20.),
+                                               (10., 20.05))
+        self.assertAlmostEqual(first[1], travel[0])
+        self.assertAlmostEqual(travel[1], last[0])
+        self.assertGreater(travel[2], 0.)
+        self.assertGreater(last[2], 0.)
+        events = [e.args for e in self.pin.set_pwm.call_args_list]
+        off = next(i for i, (_, value) in enumerate(events) if not value)
+        self.assertAlmostEqual(events[off][0], first[1])
+        self.assertAlmostEqual(events[off+1][0], last[0])
+        self.assertGreater(events[off+1][1], 0.)
+        self.assertEqual(events[-1][1], 0.)
+
+    def test_continuous_interlock_with_trailing_travel(self):
+        self.laser.motion.continuous = True
+        def interrupt(when):
+            motion = self.laser.motion
+            if not motion.pending and motion.start <= when < motion.end:
+                self.assertEqual(motion.duty, 0.)
+                self.assertEqual(self.laser.get_status(when)['pwm_duty'], .3)
+                self.laser._interlock_changed(when, False)
+            return self.advance(when)
+        self.reactor.pause.side_effect = interrupt
+        self.run_file('M3 S300\nG1 X11 F600\nG1 X12 S0')
+        self.printer.invoke_shutdown.assert_called_once()
+        self.assertEqual(self.laser.file_state, 'error')
+        self.assertFalse(self.laser.motion_armed)
+
+    def test_continuous_reversal_still_reaches_zero(self):
+        self.laser.motion.continuous = True
+        self.run_file('M3 S300\nG1 X11 F600\nG1 X10 S0')
+        self.assertEqual(self.laser.file_state, 'complete')
+        burn, travel = self.file_spans((10., 20.), (11., 20.))
+        self.assertAlmostEqual(burn[1], travel[0])
+        self.assertEqual(travel[2], 0.)
+        off_time, duty = self.pin.set_pwm.call_args.args
+        self.assertAlmostEqual(off_time, burn[1])
+        self.assertEqual(duty, 0.)
+
+    def test_continuous_pause_in_laser_off_return(self):
+        self.laser.motion.continuous = True
+        def interrupt(when):
+            if 100.5 < when and not self.laser.motion.pausing:
+                self.assertEqual(self.laser.get_status(when)['pwm_duty'], 0.)
+                self.printer.send_event('pause_resume:pause')
+            return self.advance(when)
+        self.reactor.pause.side_effect = interrupt
+        self.run_file('M3 S300\nG1 X11 F600\nM5\nG1 X50 S0\nM3 S200\nG1 X51')
+        self.assertEqual(self.laser.file_state, 'paused')
+        self.assertTrue(11. < self.th.get_position()[0] < 50.)
+        self.assertEqual([c.args[1] for c in self.pin.set_pwm.call_args_list],
+                         [.3, 0.])
+        self.reactor.pause.side_effect = self.advance
+        self.run_cmd('LASER_ARM MOTION=1\nM24')
+        self.sd.work_handler(self.reactor.monotonic())
+        self.assertEqual(self.laser.file_state, 'complete')
+        self.assertEqual([c.args[1] for c in self.pin.set_pwm.call_args_list],
+                         [.3, 0., .2, 0.])
+        self.assertAlmostEqual(self.pin.set_pwm.call_args_list[2].args[0],
+                               self.th.trapq_append.call_args.args[1])
+        self.printer.invoke_shutdown.assert_not_called()
+
+    def test_default_travel_still_stops(self):
+        self.run_file('M3 S300\nG1 X11 F600\nG1 X12 S0\nG1 X13 S300')
+        self.assertEqual(self.laser.file_state, 'complete')
+        moves = self.file_spans((10., 20.), (11., 20.), (12., 20.))
+        for previous, current in zip(moves, moves[1:]):
+            self.assertLess(previous[1], current[0])
+            self.assertEqual(current[2], 0.)
 
     def test_continuous_lazy_flush(self):
         self.laser.motion.continuous = True

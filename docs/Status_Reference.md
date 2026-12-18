@@ -350,7 +350,8 @@ fields in the `laser` object, accessible in macros as `printer.laser`.
   while stationary cancellation is awaiting confirmation, and while a
   physical file is paused. Use `motion_armed` to check motion authorization.
 - `motion_sync_enabled` indicates that the queued PWM driver is configured.
-- `continuous_motion` reports whether powered file moves may share lookahead.
+- `continuous_motion` reports whether engraving and laser-off travel may
+  share lookahead in a motion file.
   File progress, S, mode and position can reflect lines already read ahead.
   Use `pwm_duty` for the duty scheduled at the current MCU time.
 - `motion_armed` is true when real XY motion and synchronized PWM are

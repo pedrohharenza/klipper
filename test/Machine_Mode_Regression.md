@@ -149,6 +149,10 @@ throughout. Software tests cannot verify the electrical state of PC0.
 - [ ] With the module disconnected, enable `continuous_motion` and compare
       consecutive straight segments and corners. Check M3 continuity, M4
       duty during cornering, and zero output during travel and after EOF.
+      Check a straight burn, S0 travel and another burn against the step
+      signals. Verify PWM switches off and back on at the two boundaries
+      without a forced motion stop. Repeat with G0 and with a file M5
+      followed by a hatch return and M4. Check a full direction reversal.
       Interrupt a buffered job and confirm shutdown clears pending output.
       While monitoring PC0 with the module disconnected, test Pi process
       loss and communication loss separately during buffered motion.
