@@ -96,13 +96,13 @@ class PreviewTest(ModeFixture):
         self.assertEqual(self.status()['power_mode'], 'dynamic')
         self.assertEqual(self.status()['simulated_power'], 0.)
         # A 5mm segment at 100mm/s and 2000mm/s^2 takes 0.1s from
-        # rest to rest. The 10% clamp adds .005 to the mean duty.
+        # rest to rest. The 5% clamp adds .00125 to the mean duty.
         self.run_cmd('G1 X5 F6000')
         self.assertEqual(self.status()['min_pwm_strategy'], 'clamp')
-        self.assertEqual(self.status()['min_effective_pwm'], .1)
-        self.assertAlmostEqual(self.status()['last_move']['power'], .505)
+        self.assertEqual(self.status()['min_effective_pwm'], .05)
+        self.assertAlmostEqual(self.status()['last_move']['power'], .50125)
         self.advance(100.001)
-        self.assertAlmostEqual(self.status()['simulated_power'], .1)
+        self.assertAlmostEqual(self.status()['simulated_power'], .05)
         self.advance(100.025)
         self.assertAlmostEqual(self.status()['simulated_power'], .5)
         self.assertTrue(self.status()['moving'])
@@ -130,13 +130,18 @@ class PreviewTest(ModeFixture):
         self.advance(101.)
         self.assertEqual(self.status()['simulated_power'], 0.)
 
+    def test_ten_percent_request_scales_with_default_minimum(self):
+        self.run_cmd('LASER_ARM\nM4 S100\nG1 X5 F6000')
+        self.advance(100.025)
+        self.assertAlmostEqual(self.status()['simulated_power'], .075)
+
     def test_minimum_never_exceeds_request_or_energizes_travel(self):
         for strategy in ('clamp', 'linear'):
             self.configure(self.data + 'min_pwm_strategy: %s\n' % strategy)
-            self.run_cmd('LASER_ARM\nM4 S50\nG1 X5 F6000')
+            self.run_cmd('LASER_ARM\nM4 S25\nG1 X5 F6000')
             self.advance(100.001)
-            self.assertEqual(self.status()['simulated_power'], .05)
-            self.assertEqual(self.status()['last_move']['power'], .05)
+            self.assertEqual(self.status()['simulated_power'], .025)
+            self.assertEqual(self.status()['last_move']['power'], .025)
             self.advance(101.)
             self.run_cmd('G0 X10')
             self.advance(101.025)
@@ -204,7 +209,7 @@ class PreviewTest(ModeFixture):
         self.assertEqual(status['simulated_power'], 0.)
         self.assertEqual(status['move_count'], 3)
         self.assertEqual(status['preview_position'], (15., 0.))
-        self.assertAlmostEqual(status['last_move']['power'], .30)
+        self.assertAlmostEqual(status['last_move']['power'], .275)
         self.assertTrue(self.objects['gcode_move'].absolute_coord)
         self.th.move.assert_not_called()
 

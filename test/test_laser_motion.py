@@ -267,8 +267,8 @@ class MotionTest(MotionFixture):
         self.assertAlmostEqual(events[-1][0], start + .3)
         self.assertEqual(events[-1][1], 0.)
         # The planner limits 100 mm/s to 50 mm/s. Linear duty at cruise
-        # is .1 + (.8 - .1) * .5. The first interval averages 1.25 mm/s.
-        self.assertAlmostEqual(max(v for t, v in events), .45)
+        # is .05 + (.8 - .05) * .5. The first interval averages 1.25 mm/s.
+        self.assertAlmostEqual(max(v for t, v in events), .425)
         area = 0.
         for (t, value), (next_t, _) in zip(events, events[1:]):
             self.assertGreater(next_t, t)
@@ -277,9 +277,9 @@ class MotionTest(MotionFixture):
             self.assertEqual(status['pwm_duty'], value)
             self.assertEqual(status['power_mode'], 'dynamic')
             self.assertEqual(status['simulated_power'], 0.)
-        self.assertAlmostEqual(area, .1 * .3 + .7 * 10. / 100.)
-        for t, duty in ((-.1, 0.), (.002, .10875), (.15, .45),
-                        (.298, .10875), (.31, 0.)):
+        self.assertAlmostEqual(area, .05 * .3 + .75 * 10. / 100.)
+        for t, duty in ((-.1, 0.), (.002, .059375), (.15, .425),
+                        (.298, .059375), (.31, 0.)):
             self.assertAlmostEqual(self.laser.get_status(start+t)['pwm_duty'],
                                    duty)
 
@@ -303,7 +303,8 @@ class MotionTest(MotionFixture):
         on, off = self.pin.set_pwm.call_args_list
         elapsed = off.args[0] - on.args[0]
         self.assertLess(elapsed, .025)
-        self.assertAlmostEqual(on.args[1] * .025, .1 * elapsed + .4 * .02 / 10.)
+        self.assertAlmostEqual(on.args[1] * .025,
+                               .05 * elapsed + .45 * .02 / 10.)
         self.assertEqual(off.args[1], 0.)
 
     def test_zero_minimum_triangular_profile(self):
@@ -630,7 +631,7 @@ class MotionTest(MotionFixture):
 
 
 class ClampMotionTest(MotionFixture):
-    laser_options = 'min_pwm_strategy: clamp\n'
+    laser_options = 'min_pwm_strategy: clamp\nmin_effective_pwm: 0.10\n'
 
     def test_clamp_speed_limit(self):
         self.run_cmd('LASER_ARM MOTION=1\nM4 S800\nG1 X20 F6000')

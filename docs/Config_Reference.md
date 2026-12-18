@@ -198,9 +198,9 @@ Add the following section to a configuration that already has
 #s_max: 1000
 #   Positive, finite S value for full simulation or PWM duty. Match the
 #   scale used by your G-code exporter.
-#min_effective_pwm: 0.10
+#min_effective_pwm: 0.05
 #   M4 minimum duty as a fraction of full output, from 0 to 1. Defaults
-#   to 10% even on existing configurations. Set to 0 to restore the
+#   to 5% when omitted. Set to 0 to restore the
 #   previous proportional scaling. The minimum never exceeds S / s_max.
 #min_pwm_strategy: linear
 #   M4 only. "clamp" raises speed-scaled duty to the minimum when needed.

@@ -1021,11 +1021,11 @@ commands are checked as they arrive.
   Motion limits can reduce duty even during cruise. M4 uses the same
   arming as synchronized M3. Stationary PWM tests reject M4.
 - With the default `min_pwm_strategy: linear`, M4 scales duty from
-  `min_effective_pwm` (default 10%) to the requested duty as speed rises
+  `min_effective_pwm` (default 5%) to the requested duty as speed rises
   to the programmed feed. With `clamp`, M4 multiplies the requested duty
   by the speed ratio and raises the result to the minimum if needed.
-  For a 30% request at half speed, linear gives 20% and clamp gives 15%.
-  At one tenth speed they give 12% and 10%, respectively.
+  For a 30% request at half speed, linear gives 17.5% and clamp gives 15%.
+  At one tenth speed they give 7.5% and 5%, respectively.
 - Both strategies cap the minimum at the requested duty. A 5% request
   therefore stays at 5% during powered movement with the default minimum.
   G0, S0, M5 and rest keep the output off. Set `min_effective_pwm: 0`

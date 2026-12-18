@@ -44,7 +44,7 @@ class LaserProgram:
     def __init__(self, config, error):
         self.error = error
         self.s_max = config.getfloat('s_max', 1000.)
-        self.min_effective_pwm = config.getfloat('min_effective_pwm', .10)
+        self.min_effective_pwm = config.getfloat('min_effective_pwm', .05)
         if not 0. <= self.min_effective_pwm <= 1.:
             raise config.error("Expected 0 <= min_effective_pwm <= 1")
         self.min_pwm_strategy = config.getchoice(

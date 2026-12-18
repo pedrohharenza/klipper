@@ -25,7 +25,7 @@ electrical testing only and requires a configured, closed interlock.
 An experimental [motion test](docs/G-Codes.md#synchronized-laser-motion)
 can synchronize constant M3 or speed-dependent M4 power with real G1
 moves. It requires separate configuration and explicit motion arming.
-M4 now defaults to linear scaling from a 10% minimum duty up to the
+M4 now defaults to linear scaling from a 5% minimum duty up to the
 requested power. The minimum never exceeds the request.
 This can increase energy per mm on slow moves. Review the
 [laser settings](docs/Config_Reference.md#laser) before running existing
