@@ -686,8 +686,8 @@ class Laser:
             raise gcmd.error("Expected PERCENT and MOTION")
         percent = gcmd.get_float('PERCENT')
         motion = gcmd.get_int('MOTION', minval=0, maxval=1)
-        if percent not in (.1, .5, 1.):
-            raise gcmd.error("Expected PERCENT=0.1, 0.5 or 1")
+        if percent not in (.25, .5):
+            raise gcmd.error("Expected PERCENT=0.25 or 0.5")
         if self.pwm_armed or bool(motion) != self.motion_armed:
             raise gcmd.error("Aim mode does not match laser arming")
         th = self.printer.lookup_object('toolhead')

@@ -974,7 +974,7 @@ The PWM=1 test is unavailable with motion sync enabled.
 
 #### LASER_AIM
 
-`LASER_AIM PERCENT=<0.1|0.5|1> MOTION=<0|1>` consumes one fresh arm.
+`LASER_AIM PERCENT=<0.25|0.5> MOTION=<0|1>` consumes one fresh arm.
 Home X and Y and wait for all motion to finish. A paused file blocks
 aiming. With `LASER_ARM` and `MOTION=0`, the preview ends after five
 seconds at most. The dashboard sends `LASER_OFF` on release or loss of
