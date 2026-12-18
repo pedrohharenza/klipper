@@ -91,14 +91,18 @@ class PreviewTest(ModeFixture):
         self.th.move.assert_not_called()
 
     def test_dynamic_speed_and_stationary(self):
-        self.configure(self.data + 's_max: 255\n')
+        self.configure(self.data + 's_max: 255\nmin_pwm_strategy: clamp\n')
         self.run_cmd('LASER_ARM\nM4 S255')
         self.assertEqual(self.status()['power_mode'], 'dynamic')
         self.assertEqual(self.status()['simulated_power'], 0.)
         # A 5mm segment at 100mm/s and 2000mm/s^2 takes 0.1s from
-        # rest to rest. Average power is half of constant M3 power.
+        # rest to rest. The 10% clamp adds .005 to the mean duty.
         self.run_cmd('G1 X5 F6000')
-        self.assertAlmostEqual(self.status()['last_move']['power'], .5)
+        self.assertEqual(self.status()['min_pwm_strategy'], 'clamp')
+        self.assertEqual(self.status()['min_effective_pwm'], .1)
+        self.assertAlmostEqual(self.status()['last_move']['power'], .505)
+        self.advance(100.001)
+        self.assertAlmostEqual(self.status()['simulated_power'], .1)
         self.advance(100.025)
         self.assertAlmostEqual(self.status()['simulated_power'], .5)
         self.assertTrue(self.status()['moving'])
@@ -114,6 +118,40 @@ class PreviewTest(ModeFixture):
         self.run_cmd('G1 X10 S0')
         self.assertEqual(self.status()['simulated_power'], 0.)
         self.th.move.assert_not_called()
+
+    def test_default_linear_preview(self):
+        self.configure(self.data + 'min_effective_pwm: 0.2\n')
+        self.run_cmd('LASER_ARM\nM4 S600\nG1 X5 F6000')
+        self.assertEqual(self.status()['min_pwm_strategy'], 'linear')
+        self.assertEqual(self.status()['requested_power'], .6)
+        self.assertAlmostEqual(self.status()['last_move']['power'], .4)
+        self.advance(100.025)
+        self.assertAlmostEqual(self.status()['simulated_power'], .4)
+        self.advance(101.)
+        self.assertEqual(self.status()['simulated_power'], 0.)
+
+    def test_minimum_never_exceeds_request_or_energizes_travel(self):
+        for strategy in ('clamp', 'linear'):
+            self.configure(self.data + 'min_pwm_strategy: %s\n' % strategy)
+            self.run_cmd('LASER_ARM\nM4 S50\nG1 X5 F6000')
+            self.advance(100.001)
+            self.assertEqual(self.status()['simulated_power'], .05)
+            self.assertEqual(self.status()['last_move']['power'], .05)
+            self.advance(101.)
+            self.run_cmd('G0 X10')
+            self.advance(101.025)
+            self.assertEqual(self.status()['simulated_power'], 0.)
+            self.advance(102.)
+            self.run_cmd('G1 X15 S0')
+            self.advance(102.025)
+            self.assertEqual(self.status()['simulated_power'], 0.)
+
+    def test_invalid_pwm_settings(self):
+        for value in ('-0.1', '1.01', 'nan', 'inf'):
+            with self.assertRaisesRegex(configfile.error, 'min_effective_pwm'):
+                self.configure(self.data + 'min_effective_pwm: %s\n' % value)
+        with self.assertRaisesRegex(configfile.error, 'min_pwm_strategy'):
+            self.configure(self.data + 'min_pwm_strategy: invalid\n')
 
     def test_invalid_scale(self):
         for value in ('0', '-1', 'nan', 'inf'):
@@ -166,7 +204,7 @@ class PreviewTest(ModeFixture):
         self.assertEqual(status['simulated_power'], 0.)
         self.assertEqual(status['move_count'], 3)
         self.assertEqual(status['preview_position'], (15., 0.))
-        self.assertAlmostEqual(status['last_move']['power'], .25)
+        self.assertAlmostEqual(status['last_move']['power'], .30)
         self.assertTrue(self.objects['gcode_move'].absolute_coord)
         self.th.move.assert_not_called()
 

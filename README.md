@@ -25,6 +25,12 @@ electrical testing only and requires a configured, closed interlock.
 An experimental [motion test](docs/G-Codes.md#synchronized-laser-motion)
 can synchronize constant M3 or speed-dependent M4 power with real G1
 moves. It requires separate configuration and explicit motion arming.
+M4 now defaults to linear scaling from a 10% minimum duty up to the
+requested power. The minimum never exceeds the request.
+This can increase energy per mm on slow moves. Review the
+[laser settings](docs/Config_Reference.md#laser) before running existing
+files. Set `min_effective_pwm: 0` to restore proportional scaling or
+select `min_pwm_strategy: clamp` to apply the minimum only when needed.
 Virtual SD files can opt into `continuous_motion` to let Klipper plan
 consecutive powered segments together. Console moves remain separate.
 [Pausing a synchronized file](docs/G-Codes.md#pausing-a-synchronized-file)

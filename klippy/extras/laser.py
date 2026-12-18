@@ -719,7 +719,7 @@ class Laser:
         requested = p.s / p.s_max if self.source else 0.
         power = self.power
         if self.source in ('console', 'file') and p.mode == 'dynamic':
-            power = (requested * (speed / (p.feed / 60.))
+            power = (p.dynamic_duty(requested, speed / (p.feed / 60.))
                      if moving and p.last_move['command'] == 'G1' else 0.)
         duty = self.pwm.duty if self.pwm else 0.
         if self.motion_armed:
@@ -738,6 +738,8 @@ class Laser:
                 'source': self.source, 'file_state': file_state,
                 'power_mode': mode,
                 's_value': value, 's_max': p.s_max,
+                'min_effective_pwm': p.min_effective_pwm,
+                'min_pwm_strategy': p.min_pwm_strategy,
                 'requested_power': requested, 'preview_speed': speed,
                 'moving': moving, 'preview_position': p.position,
                 'g54_origin': p.g54_origin,
@@ -786,6 +788,8 @@ class Laser:
                           " host_watchdog=%(host_watchdog)s"
                           " simulated_power=%(simulated_power)g"
                           " power_mode=%(power_mode)s S=%(s_value)g"
+                          " min_effective_pwm=%(min_effective_pwm)g"
+                          " min_pwm_strategy=%(min_pwm_strategy)s"
                           " moving=%(moving)s file_state=%(file_state)s"
                           " moves=%(move_count)d seconds=%(preview_duration)g"
                           " fault=%(fault)s" % status)

@@ -266,9 +266,9 @@ class MotionTest(MotionFixture):
         self.assertAlmostEqual(events[0][0], start)
         self.assertAlmostEqual(events[-1][0], start + .3)
         self.assertEqual(events[-1][1], 0.)
-        # The planner limits 100 mm/s to 50 mm/s. Integrating duty over
-        # the 10 mm move should give .8 * 10 / 100 seconds of on-time.
-        self.assertAlmostEqual(max(v for t, v in events), .4)
+        # The planner limits 100 mm/s to 50 mm/s. Linear duty at cruise
+        # is .1 + (.8 - .1) * .5. The first interval averages 1.25 mm/s.
+        self.assertAlmostEqual(max(v for t, v in events), .45)
         area = 0.
         for (t, value), (next_t, _) in zip(events, events[1:]):
             self.assertGreater(next_t, t)
@@ -277,9 +277,9 @@ class MotionTest(MotionFixture):
             self.assertEqual(status['pwm_duty'], value)
             self.assertEqual(status['power_mode'], 'dynamic')
             self.assertEqual(status['simulated_power'], 0.)
-        self.assertAlmostEqual(area, .08)
-        for t, duty in ((-.1, 0.), (.002, .01), (.15, .4), (.298, .01),
-                        (.31, 0.)):
+        self.assertAlmostEqual(area, .1 * .3 + .7 * 10. / 100.)
+        for t, duty in ((-.1, 0.), (.002, .10875), (.15, .45),
+                        (.298, .10875), (.31, 0.)):
             self.assertAlmostEqual(self.laser.get_status(start+t)['pwm_duty'],
                                    duty)
 
@@ -301,11 +301,13 @@ class MotionTest(MotionFixture):
         self.laser.pwm.cycle = .025
         self.run_cmd('LASER_ARM MOTION=1\nM4 S500\nG1 X10.02 F600')
         on, off = self.pin.set_pwm.call_args_list
-        self.assertLess(off.args[0] - on.args[0], .025)
-        self.assertAlmostEqual(on.args[1] * .025, .5 * .02 / 10.)
+        elapsed = off.args[0] - on.args[0]
+        self.assertLess(elapsed, .025)
+        self.assertAlmostEqual(on.args[1] * .025, .1 * elapsed + .4 * .02 / 10.)
         self.assertEqual(off.args[1], 0.)
 
-    def test_dynamic_triangular_profile(self):
+    def test_zero_minimum_triangular_profile(self):
+        self.laser.program.min_effective_pwm = 0.
         # Disable minimum cruise distance. This move never reaches its
         # requested feed and ends part way through the final PWM period.
         self.th.mcr_pseudo_accel = self.th.max_accel
@@ -625,3 +627,28 @@ class MotionTest(MotionFixture):
         self.run_cmd('LASER_ARM MOTION=1\nM3 S500\nG1 X12')
         self.assertEqual(self.pin.set_pwm.call_count, 2)
         self.assertFalse(self.laser.motion.streaming)
+
+
+class ClampMotionTest(MotionFixture):
+    laser_options = 'min_pwm_strategy: clamp\n'
+
+    def test_clamp_speed_limit(self):
+        self.run_cmd('LASER_ARM MOTION=1\nM4 S800\nG1 X20 F6000')
+        events = [c.args for c in self.pin.set_pwm.call_args_list]
+        self.assertAlmostEqual(events[0][1], .1)
+        self.assertAlmostEqual(max(v for t, v in events), .4)
+        self.assertEqual(events[-1][1], 0.)
+
+    def test_clamp_partial_pulse(self):
+        self.laser.pwm.cycle = .025
+        self.run_cmd('LASER_ARM MOTION=1\nM4 S500\nG1 X10.02 F600')
+        on, off = self.pin.set_pwm.call_args_list
+        elapsed = off.args[0] - on.args[0]
+        self.assertAlmostEqual(on.args[1] * .025, .1 * elapsed)
+        self.assertEqual(off.args[1], 0.)
+
+    def test_low_request_and_travel(self):
+        self.run_file('M4 S50\nG1 X20 F6000\nG0 X25\nG1 X30 S0\nM5')
+        duties = [c.args[1] for c in self.pin.set_pwm.call_args_list]
+        self.assertAlmostEqual(max(duties), .05)
+        self.assertEqual(duties[-1], 0.)

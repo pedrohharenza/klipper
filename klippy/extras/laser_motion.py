@@ -12,7 +12,7 @@ FILE_AHEAD = .750
 
 # Limit queue growth on long ramps. Group complete PWM periods because
 # loading a new software PWM setting restarts the pulse on the MCU.
-def dynamic_updates(move, duration, cycle, feed, power):
+def dynamic_updates(move, duration, cycle, feed, power, dynamic_duty):
     ramp = max(move.accel_t, move.decel_t)
     stride = int(math.ceil(max(.005, ramp / 64.) / cycle))
     refresh = int(.250 / cycle)
@@ -37,14 +37,16 @@ def dynamic_updates(move, duration, cycle, feed, power):
         limit = min(limit, count, index + refresh)
         start, end = index * cycle, limit * cycle
         speed = (distance(end) - distance(start)) / (end - start)
-        yield start, power * max(0., min(1., speed / feed))
+        yield start, dynamic_duty(power, speed / feed)
         index = limit
     # A fractional final period still starts with a full-width pulse.
-    # Scale its on-time to the distance covered before the stop event.
+    # Compensate only the moving interval, then shorten the pulse so the
+    # minimum cannot extend its on-time beyond the remaining travel.
     start = count * cycle
-    if duration - start > 1.e-8:
-        speed = (distance(duration) - distance(start)) / cycle
-        yield start, power * max(0., min(1., speed / feed))
+    remaining = duration - start
+    if remaining > 1.e-8:
+        speed = (distance(duration) - distance(start)) / remaining
+        yield start, dynamic_duty(power, speed / feed) * (remaining / cycle)
 
 class LaserMotion:
     def __init__(self, laser, continuous):
@@ -244,8 +246,9 @@ class LaserMotion:
                 raise error("Too late to schedule laser PWM")
             try:
                 if dynamic:
-                    profile = dynamic_updates(move, duration, self.pwm.cycle,
-                                              feed, duty)
+                    profile = dynamic_updates(
+                        move, duration, self.pwm.cycle, feed, duty,
+                        self.laser.program.dynamic_duty)
                     updates = [(start + t, v) for t, v in profile]
                 elif self.updates and self.updates[-1][1] == duty:
                     updates = []

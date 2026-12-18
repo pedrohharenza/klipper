@@ -332,6 +332,9 @@ fields in the `laser` object, accessible in macros as `printer.laser`.
 - `power_mode` is `off`, `constant` (M3) or `dynamic` (M4). `s_value` is
   the active S setting. `s_max` is the configured scale and `requested_power`
   is the S setting divided by that scale.
+- `min_effective_pwm` is the configured M4 minimum duty fraction.
+  `min_pwm_strategy` is `clamp` or `linear`. Both apply to preview and
+  synchronized motion. The requested power remains the upper limit.
 - `moving` and `preview_speed` report estimated motion and speed in mm/s.
   `preview_position` is the latest XY endpoint in machine mm.
 - `g54_origin` is the saved pair of machine XY coordinates in mm for G54.
@@ -354,7 +357,8 @@ fields in the `laser` object, accessible in macros as `printer.laser`.
   authorized. During this session `moving` and `pwm_duty` follow the
   scheduled segment on the MCU clock. For M4, `requested_power` is the
   unscaled S fraction and `pwm_duty` follows the queued speed-dependent
-  updates. Preview fields remain estimates.
+  updates. The last partial pulse may be below the configured minimum.
+  Preview fields remain estimates.
 - `pwm_enabled` indicates that the shared output is configured for testing.
 - `pwm_duty` is the last requested duty fraction from 0 to 1. The controller
   cannot measure the electrical output. Preview fields such as `power_mode`

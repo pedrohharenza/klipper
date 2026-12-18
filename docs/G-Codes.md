@@ -927,8 +927,8 @@ With ordinary `LASER_ARM` these commands control a preview. For
 physical output see [synchronized motion](#synchronized-laser-motion).
 
 - `M3 [S<value>]` selects constant simulated power.
-- `M4 [S<value>]` selects dynamic simulated power. For G1 the requested
-  fraction is scaled by the ratio of simulated to programmed speed.
+- `M4 [S<value>]` selects dynamic simulated power. G1 uses the simulated
+  speed and the configured [M4 minimum and strategy](Config_Reference.md#laser).
   The estimate accelerates from rest and decelerates to rest on each
   segment. It omits corner blending and hardware synchronization.
   Dynamic power is zero at rest. G0 travel reports zero in both modes.
@@ -1017,14 +1017,23 @@ commands are checked as they arrive.
   refresh the MCU watchdog. G0 and S0 stay off. Zero-distance commands
   do not generate pulses.
   A file M5 clears power until another M3 or M4.
-- M4 scales the requested duty by planned XY speed divided by the
-  programmed feed rate. For example, at half the programmed speed,
-  a 60% request produces a 30% duty target. Klipper's motion limits
-  can reduce power even during cruise. M4 uses the same arming and
-  configuration as synchronized M3. Stationary PWM tests reject M4.
+- M4 uses the ratio of planned XY speed to programmed feed, capped at 1.
+  Motion limits can reduce duty even during cruise. M4 uses the same
+  arming as synchronized M3. Stationary PWM tests reject M4.
+- With the default `min_pwm_strategy: linear`, M4 scales duty from
+  `min_effective_pwm` (default 10%) to the requested duty as speed rises
+  to the programmed feed. With `clamp`, M4 multiplies the requested duty
+  by the speed ratio and raises the result to the minimum if needed.
+  For a 30% request at half speed, linear gives 20% and clamp gives 15%.
+  At one tenth speed they give 12% and 10%, respectively.
+- Both strategies cap the minimum at the requested duty. A 5% request
+  therefore stays at 5% during powered movement with the default minimum.
+  G0, S0, M5 and rest keep the output off. Set `min_effective_pwm: 0`
+  for proportional scaling with either strategy.
 - During acceleration and deceleration, the controller averages speed
   over groups of PWM cycles and queues each update on the motion clock.
-  It scales the last partial pulse to the remaining travel. Short moves
+  It shortens the last partial pulse after applying the minimum, so its
+  scheduled duty can fall below the minimum. Short moves
   may have only one pulse. PWM resolution and timing affect the result.
   The controller has no feedback on actual speed or optical power.
 - By default, moves start and end at rest. Files wait between segments. Allow
@@ -1134,7 +1143,7 @@ It preserves faults.
 #### GET_LASER_STATUS
 
 `GET_LASER_STATUS` reports state, simulated power, PWM availability,
-requested duty and any fault in the console.
+requested duty, M4 minimum and strategy, and any fault in the console.
 
 ### [led]
 

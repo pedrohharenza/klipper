@@ -44,6 +44,11 @@ class LaserProgram:
     def __init__(self, config, error):
         self.error = error
         self.s_max = config.getfloat('s_max', 1000.)
+        self.min_effective_pwm = config.getfloat('min_effective_pwm', .10)
+        if not 0. <= self.min_effective_pwm <= 1.:
+            raise config.error("Expected 0 <= min_effective_pwm <= 1")
+        self.min_pwm_strategy = config.getchoice(
+            'min_pwm_strategy', ['clamp', 'linear'], 'linear')
         printer = config.getsection('printer')
         self.velocity = printer.getfloat('max_velocity', 300.)
         self.accel = printer.getfloat('max_accel', 2000.)
@@ -102,6 +107,27 @@ class LaserProgram:
         elif cmd in ('G0', 'G1'):
             self._move(cmd, params)
         return cmd
+    def dynamic_duty(self, power, ratio):
+        if ratio <= 0. or not power:
+            return 0.
+        if ratio >= 1.:
+            return power
+        minimum = min(power, self.min_effective_pwm)
+        if self.min_pwm_strategy == 'linear':
+            return minimum + (power - minimum) * ratio
+        return max(minimum, power * ratio)
+    def _mean_dynamic_duty(self, power, peak_speed, mean_speed, duration):
+        feed = self.feed / 60.
+        if self.min_pwm_strategy == 'linear':
+            return self.dynamic_duty(power, mean_speed / feed)
+        # Clamping the mean speed would miss the extra duty on both ramps.
+        # Each ramp adds a triangle up to the time it crosses the floor.
+        minimum = min(power, self.min_effective_pwm)
+        peak = power * (peak_speed / feed)
+        if peak <= minimum:
+            return minimum
+        crossing = (peak_speed / self.accel) * (minimum / peak)
+        return power * (mean_speed / feed) + minimum * (crossing / duration)
     def _move(self, cmd, params):
         target = list(self.position)
         for i, axis in enumerate('XY'):
@@ -127,7 +153,8 @@ class LaserProgram:
         if cmd == 'G1' and distance and self.mode != 'off':
             power = self.s / self.s_max
             if self.mode == 'dynamic':
-                power *= min(1., mean_speed / (self.feed / 60.))
+                power = self._mean_dynamic_duty(power, speed, mean_speed,
+                                                duration)
         self.position = tuple(target)
         self.moves += int(bool(distance))
         self.duration += duration
