@@ -48,7 +48,11 @@ class ConditionalTest(unittest.TestCase):
             ROOT / 'config/printer-creality-ender3-s1-2021.cfg'))
         for section in stock.fileconfig.sections():
             for key, value in stock.fileconfig.items(section):
+                if (section, key) == ('printer', 'max_accel'):
+                    continue
                 self.assertEqual(printer.fileconfig.get(section, key), value)
+        self.assertEqual(printer.getsection('printer').getfloat('max_accel'),
+                         500.)
         self.assertFalse(printer.has_section('laser'))
         ppins = self.objects['pins'] = pins.PrinterPins()
         ppins.register_chip('mcu', Mock())
@@ -58,6 +62,8 @@ class ConditionalTest(unittest.TestCase):
         self.assertEqual(ppins.get_pin_resolver('mcu').update_command(cmd), cmd)
         self.assertFalse(printer.has_section('gcode_macro ARM_LASER'))
         laser = self.select('laser')
+        self.assertEqual(laser.getsection('printer').getfloat('max_accel'),
+                         500.)
         self.assertEqual(set(laser.fileconfig.sections()), {
             'printer', 'machine_mode', 'mcu', 'stepper_x', 'stepper_y',
             'stepper_z', 'pause_resume', 'laser', 'gcode_macro ARM_LASER',

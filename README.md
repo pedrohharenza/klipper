@@ -53,6 +53,8 @@ Use `CANCEL_MODE_CHANGE` to cancel before the swap.
 The [Ender 3 S1 Pro example](config/ender3-s1-pro-modes/printer.cfg)
 uses [conditional includes](docs/Config_Reference.md#include_if) to load
 the Sprite and CR Touch settings only in printer mode.
+Both modes use a default XY acceleration limit of 500 mm/s² in
+[machine-common.cfg](config/ender3-s1-pro-modes/machine-common.cfg).
 
 See the [machine mode regression guide](test/Machine_Mode_Regression.md)
 for the host test command, GitHub Actions checks and a Pi hardware checklist.
