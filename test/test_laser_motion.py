@@ -179,9 +179,9 @@ class AimTest(MotionFixture):
         self.laser._interlock_changed(100., True)
 
     def test_preview_timeout(self):
-        self.run_cmd('LASER_ARM\nLASER_AIM PERCENT=0.1 MOTION=0')
+        self.run_cmd('LASER_ARM\nLASER_AIM PERCENT=0.25 MOTION=0')
         self.reactor.update_timer.assert_called_with(self.laser.timer, 105.)
-        self.assertEqual(self.laser.get_status(100.)['simulated_power'], .001)
+        self.assertEqual(self.laser.get_status(100.)['simulated_power'], .0025)
         self.laser.pwm.output_cmd.send.assert_not_called()
         self.laser._expire(105.)
         self.assertEqual(self.laser.state, 'idle')
@@ -201,17 +201,17 @@ class AimTest(MotionFixture):
         self.assertEqual(self.laser.state, 'idle')
 
     def test_pwm_timeout_without_release(self):
-        self.run_cmd('LASER_ARM MOTION=1\nLASER_AIM PERCENT=1 MOTION=1')
+        self.run_cmd('LASER_ARM MOTION=1\nLASER_AIM PERCENT=0.25 MOTION=1')
         self.reactor.update_timer.assert_called_with(self.laser.timer, 100.35)
         self.laser._expire(100.35)
         self.laser.pwm.cancel_cmd.send.assert_called_once()
         self.laser.pwm._ack(1)
         self.assertEqual(self.laser.pwm.duty, 0.)
         with self.assertRaises(gcode.CommandError):
-            self.run_cmd('LASER_AIM PERCENT=1 MOTION=1')
+            self.run_cmd('LASER_AIM PERCENT=0.25 MOTION=1')
 
     def test_interlock_loss_during_pwm(self):
-        self.run_cmd('LASER_ARM MOTION=1\nLASER_AIM PERCENT=1 MOTION=1')
+        self.run_cmd('LASER_ARM MOTION=1\nLASER_AIM PERCENT=0.25 MOTION=1')
         self.laser._interlock_changed(100.15, False)
         self.laser.pwm.cancel_cmd.send.assert_called_once()
         self.assertTrue(self.printer.is_shutdown())
@@ -220,19 +220,20 @@ class AimTest(MotionFixture):
     def test_preview_arm_cannot_authorize_pwm(self):
         self.run_cmd('LASER_ARM')
         with self.assertRaises(gcode.CommandError):
-            self.run_cmd('LASER_AIM PERCENT=1 MOTION=1')
+            self.run_cmd('LASER_AIM PERCENT=0.25 MOTION=1')
         self.laser.pwm.output_cmd.send.assert_not_called()
 
     def test_no_jog_while_aiming(self):
-        self.run_cmd('LASER_ARM\nLASER_AIM PERCENT=1 MOTION=0')
+        self.run_cmd('LASER_ARM\nLASER_AIM PERCENT=0.25 MOTION=0')
         with self.assertRaises(gcode.CommandError):
             self.run_cmd('G1 X40 F1000')
         self.th.trapq_append.assert_not_called()
 
     def test_invalid_power(self):
-        self.run_cmd('LASER_ARM MOTION=1')
-        with self.assertRaises(gcode.CommandError):
-            self.run_cmd('LASER_AIM PERCENT=2 MOTION=1')
+        for power in (0.1, 1, 2):
+            self.run_cmd('LASER_ARM MOTION=1')
+            with self.assertRaisesRegex(gcode.CommandError, 'Expected PERCENT'):
+                self.run_cmd('LASER_AIM PERCENT=%s MOTION=1' % power)
         self.laser.pwm.output_cmd.send.assert_not_called()
 
 
@@ -240,7 +241,7 @@ class MotionTest(MotionFixture):
     def test_aim_disabled_by_default(self):
         self.run_cmd('LASER_ARM MOTION=1')
         with self.assertRaises(gcode.CommandError):
-            self.run_cmd('LASER_AIM PERCENT=1 MOTION=1')
+            self.run_cmd('LASER_AIM PERCENT=0.25 MOTION=1')
 
     def test_actual_planner_timing(self):
         self.run_cmd('LASER_ARM MOTION=1\nM3 S500')
