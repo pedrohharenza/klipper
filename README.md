@@ -31,8 +31,9 @@ This can increase energy per mm on slow moves. Review the
 [laser settings](docs/Config_Reference.md#laser) before running existing
 files. Set `min_effective_pwm: 0` to restore proportional scaling or
 select `min_pwm_strategy: clamp` to apply the minimum only when needed.
-Virtual SD files can opt into `continuous_motion` to let Klipper plan
-consecutive powered segments together. Console moves remain separate.
+Virtual SD files can opt into [continuous motion](docs/G-Codes.md#continuous-file-motion)
+to let Klipper plan engraving and laser-off travel together. File power
+changes no longer force a stop in this mode. Console moves remain separate.
 [Pausing a synchronized file](docs/G-Codes.md#pausing-a-synchronized-file)
 lets queued motion and PWM finish before disarming. Resume requires
 explicit motion rearming. Use emergency stop for an immediate interruption.

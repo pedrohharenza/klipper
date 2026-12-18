@@ -172,6 +172,27 @@ class LaserJobTest(MotionFixture):
         self.assertEqual(self.guard.status(), 'idle')
         self.printer.invoke_shutdown.assert_called_once()
 
+    def test_continuous_hatch_returns_across_flushes(self):
+        # Each row has one burn and one unpowered return. Span multiple
+        # lookahead flushes and verify every transition on the MCU clock.
+        rows = 80
+        self.run_file('G91\n' + ('M4 S0\nG1 X0.5 F600 S204\nM5\n'
+                                 'G1 X-0.5 Y0.05 F900 S0\n') * rows)
+        self.check_complete()
+        moves = [call.args for call in self.th.trapq_append.call_args_list]
+        self.assertEqual(len(moves), 2 * rows)
+        events = self.events()
+        # A tiny final M4 pulse can also round to zero on this simulated
+        # MCU. Check the explicit off edge at each travel boundary.
+        off = {clock for clock, duty in events if not duty}
+        for travel in moves[1::2]:
+            self.assertIn(round(travel[1] * 1.e6), off)
+        starts = [t for i, (t, duty) in enumerate(events)
+                  if duty and (not i or not events[i-1][1])]
+        self.assertEqual(starts, [round(m[1] * 1.e6) for m in moves[::2]])
+        self.assertTrue(all(a[0] < b[0] for a, b in zip(events, events[1:])))
+        self.assertTrue(all(m[11] > 0. for m in moves[1:]))
+
     def test_large_raster(self):
         # Alternate direction and power every row. Stream observations
         # instead of retaining a mock call history for every step and pulse.

@@ -2,6 +2,7 @@
 #
 # This file may be distributed under the terms of the GNU GPLv3 license.
 import bisect, math
+from collections import deque
 
 # Keep file lookahead short enough for a controlled feed hold. These are
 # planner targets, not emergency stop timing guarantees.
@@ -56,12 +57,16 @@ class LaserMotion:
         self.planning = False
         self.continuous = continuous
         self.streaming = False
-        self.pending = 0
+        self._pending_duties = deque()
+        self.powered_until = 0.
         self.start = self.end = self.duty = 0.
         self.updates = []
         self.pausing = False
         self.paused_position = None
         self.partial_line = None
+    @property
+    def pending(self):
+        return len(self._pending_duties)
     def clock(self, now):
         return self.pwm.mcu.estimated_print_time(now)
     def busy(self, now):
@@ -114,7 +119,9 @@ class LaserMotion:
         def planned(move, end):
             if not self.laser.motion_armed or self.printer.is_shutdown():
                 return
-            self.pending -= 1
+            if not self.pending or self._pending_duties.popleft() != duty:
+                self.printer.invoke_shutdown("Laser motion queue mismatch")
+                raise self.laser.gcode.error("Unexpected laser timing callback")
             self._schedule(move, end, feed, duty, dynamic)
             self.laser.refresh_motion()
         if not self.streaming:
@@ -123,19 +130,22 @@ class LaserMotion:
                 or self.pausing):
                 return
             self.streaming = True
-        self.pending += 1
+        self._pending_duties.append(duty)
         try:
             th.move(target, feed, timing_callback=planned)
         except self.laser.gcode.error:
             # Kinematics can reject the target before it enters lookahead.
             if not self.printer.is_shutdown():
-                self.pending -= 1
+                self._pending_duties.pop()
             raise
         self.printer.send_event('toolhead:manual_move')
     def _file_move(self, th, pos, target, feed, duty, dynamic):
         # Validate the entire destination before submitting any part of it.
         from toolhead import Move
         move = Move(th, pos, target, feed)
+        # ToolHead.move ignores collapsed travel without a timing callback.
+        if not move.move_d:
+            return
         th.get_kinematics().check_move(move)
         count = max(1, int(math.ceil(move.min_move_t / FILE_SLICE)))
         if count > 1 and duty:
@@ -156,7 +166,7 @@ class LaserMotion:
                 for axis in (0, 1):
                     point[axis] += (target[axis] - pos[axis]) * i / count
             self._queue(th, point, feed, duty, dynamic)
-        if self.streaming and (not self.continuous or not duty):
+        if self.streaming and not self.continuous:
             self.drain()
     def _enough_steps(self, th, pos, target, count):
         return any(abs(s.calc_position_from_coord(target)
@@ -169,9 +179,7 @@ class LaserMotion:
         # If the background flush consumed the queue during a file read,
         # its final off event is committed. Start a new run after that stop.
         if self.streaming and (not self.pending
-                               or cmd in ('G0', 'G54', 'G92', 'G92.1',
-                                          'M5', 'M2', 'M30')
-                               or not p.s or p.mode == 'off'):
+                               or cmd in ('G54', 'G92', 'G92.1', 'M2', 'M30')):
             self.drain()
             if not self.laser.motion_armed:
                 return
@@ -254,10 +262,11 @@ class LaserMotion:
                     updates = []
                 else:
                     updates = [(start, duty)]
-                # A lazy flush can leave more powered moves in lookahead.
-                # Only close the run when its final move has been planned.
-                if not self.pending:
+                # Queue off with the burn itself. A lazy flush can leave
+                # the following travel in lookahead until a later callback.
+                if not self.pending or not self._pending_duties[0]:
                     updates.append((end, 0.))
+                self.powered_until = end
                 for when, value in updates:
                     self.pwm.pin.set_pwm(when, value)
                 self.updates.extend(updates)
@@ -266,9 +275,11 @@ class LaserMotion:
                 raise
     def stop(self):
         # A queued rising edge cannot be recalled with another set_pwm().
-        powered = self.pending or (self.duty and self.busy(
-            self.laser.reactor.monotonic()))
-        self.pending = 0
+        # The last scheduled move can be travel while a burn is still live.
+        powered = self.pending or (self.powered_until and
+            self.powered_until > self.clock(self.laser.reactor.monotonic()))
+        self._pending_duties.clear()
+        self.powered_until = 0.
         self.streaming = False
         self.duty = self.start = self.end = 0.
         self.updates = []
