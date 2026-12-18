@@ -389,7 +389,7 @@ class PreviewTest(ModeFixture):
 
     def test_printer_dispatch_unchanged(self):
         self.configure(self.data.replace('mode: laser', 'mode: printer'))
-        for cmd in ('M3', 'M4', 'M5'):
+        for cmd in ('M3', 'M4', 'M5', 'LASER_ESTIMATE'):
             self.assertNotIn(cmd, self.gc.ready_gcode_handlers)
         self.assertIsNone(self.sd.preview)
         self.gc.run_script = self.run_cmd

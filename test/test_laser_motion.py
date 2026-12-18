@@ -110,6 +110,67 @@ class MotionFixture(ModeFixture):
         return pin
 
 
+class EstimateTest(MotionFixture):
+    def estimate(self, lines):
+        self.path.with_name('xy.gcode').write_text(lines)
+        self.run_cmd('LASER_ESTIMATE FILENAME=xy.gcode')
+        return self.laser.get_status(100.)['file_estimate']
+
+    def test_disarmed_estimate_preserves_state(self):
+        self.laser.program.g54_origin = (10., 20.)
+        result = self.estimate('G54\nG0 X0 Y0\nM4 S0\nG1 X0.34 F900 S200\n'
+                               'G0 X0 Y0.05 S0\nM5\n')
+        self.assertEqual(result['filename'], 'xy.gcode')
+        self.assertEqual(result['moves'], 2)
+        self.assertEqual(result['queue_starts'], 2)
+        self.assertAlmostEqual(result['seconds'], .65)
+        self.assertEqual(self.th.get_position(), [10., 20., 3., 0.])
+        self.assertTrue(self.th.lookahead.is_empty())
+        self.assertEqual(self.laser.program.moves, 0)
+        self.assertEqual(self.laser.state, 'idle')
+        self.assertIsNone(self.sd.current_file)
+        self.assertIsNone(self.sd.work_timer)
+        self.th.trapq_append.assert_not_called()
+        self.pin.set_pwm.assert_not_called()
+
+    def test_hatch_estimate_matches_file(self):
+        lines = 'G91\nM4 S0\n' + (
+            'G1 X0.34 F900 S200\nG1 X-0.34 Y0.05 F900 S0\n' * 60)
+        result = self.estimate(lines)
+        self.assertEqual(result['queue_starts'], 120)
+        self.run_file(lines)
+        self.assertEqual(self.laser.file_estimate, result)
+        self.assertAlmostEqual(result['seconds'],
+                               self.reactor.monotonic() - 100., delta=.026)
+
+    def test_continuous_estimate_matches_file(self):
+        self.laser.motion.continuous = True
+        lines = ('G91\nM4 S0\nG1 X10 F1200 S200\nG1 Y2 S100\n'
+                 'G92 X0\n' + 'G1 X0.34 F900 S200\nG0 X-0.34 Y0.05 S0\n'
+                 * 60 + 'M5\n')
+        result = self.estimate(lines)
+        self.assertEqual(result['queue_starts'], 2)
+        self.run_file(lines)
+        self.assertEqual(self.laser.file_estimate, result)
+        self.assertAlmostEqual(result['seconds'],
+                               self.reactor.monotonic() - 100., delta=.051)
+
+    def test_limits_and_invalid_files(self):
+        lines = 'G91\nG0 X10 F6000'
+        fast = self.estimate(lines)
+        self.th.max_velocity = 5.
+        self.assertGreater(self.estimate(lines)['seconds'], fast['seconds'])
+        for invalid in ('M112', 'G0 Y201'):
+            with self.assertRaisesRegex(gcode.CommandError, 'line 2'):
+                self.estimate('G90\n' + invalid)
+            self.assertIsNone(self.laser.file_estimate)
+        for name in ('../xy.gcode', 'missing.gcode', self.path.name):
+            with self.assertRaises(gcode.CommandError):
+                self.run_cmd('LASER_ESTIMATE FILENAME=' + name)
+        self.th.trapq_append.assert_not_called()
+        self.pin.set_pwm.assert_not_called()
+
+
 class AimTest(MotionFixture):
     laser_options = 'enable_aim: True\ninterlock_pin: PA1\n'
 

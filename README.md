@@ -14,6 +14,10 @@ adjustments. The optional [laser simulator](docs/Config_Reference.md#laser)
 supports timed simulations and [G-code previews](docs/G-Codes.md#laser)
 with M3, M4, M5, S and G54 work coordinates. Arm before each run. In laser mode with
 `[laser]`, virtual SD files default to previews with simulated XY motion.
+While disarmed, use [LASER_ESTIMATE](docs/G-Codes.md#laser_estimate)
+to predict synchronized motion time from the current XY position, planner
+limits and continuous motion setting. Synchronized file preflight also
+calculates this estimate automatically.
 Normal disarmed console moves can still move the machine.
 The Ender profile reserves the shared hotend fan pin PC0 in laser mode.
 An optional [PWM test](docs/G-Codes.md#laser_arm) can drive the pin

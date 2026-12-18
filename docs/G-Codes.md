@@ -1147,6 +1147,32 @@ error before using `RESET_MACHINE_FAULT` or restarting after shutdown.
 `LASER_OFF` stops simulation, requests zero PWM and disarms.
 It preserves faults.
 
+#### LASER_ESTIMATE
+
+`LASER_ESTIMATE FILENAME=board.gcode` estimates the full synchronized
+laser motion time in seconds. Use a path relative to the virtual SD
+directory. The command is available in laser mode with `[laser]` and
+`[virtual_sdcard]` on Cartesian and CoreXY machines. Run it while idle
+and disarmed. It reads the file without selecting it, dispatching its
+commands, moving any axis or driving PWM.
+
+The estimate starts at Klipper's reported XY position and uses the
+current G54 origin. For best results, home XY and set the intended origin
+first. With unhomed axes, the start position is provisional and XY
+travel limits are unchecked. An estimate does not authorize execution.
+
+A separate lookahead queue models velocity and acceleration limits,
+corner speeds, minimum cruise ratio, file slicing, queue starts and
+completion polling. With `continuous_motion: False`, each nonzero move
+starts a new queue. With it enabled, compatible moves share a queue.
+This estimates synchronized motion even if only preview is configured.
+Homing, preflight time, pauses, host delays and unexpected queue
+starvation are excluded.
+
+Synchronized file preflight recalculates the estimate before a new job.
+`GET_LASER_STATUS` reports the latest full estimate as `estimated_seconds`.
+The existing `seconds` value tracks the preview moves processed so far.
+
 #### GET_LASER_STATUS
 
 `GET_LASER_STATUS` reports state, simulated power, PWM availability,

@@ -343,6 +343,12 @@ fields in the `laser` object, accessible in macros as `printer.laser`.
   returns to `None`. It is not a countdown.
 - `move_count` counts nonzero preview moves. `preview_duration` is the
   accumulated estimated duration in seconds, including the current move.
+- `file_estimate` holds the latest [LASER_ESTIMATE](G-Codes.md#laser_estimate)
+  or synchronized preflight result. It contains `filename` relative to
+  the virtual SD directory, total `seconds`, nonzero `moves`,
+  `queue_starts`, the `continuous` flag, and XY pairs `start_position`
+  and `g54_origin` in mm. It is `None` before estimation or after a
+  failed scan. This snapshot does not count down or track file edits.
 - `last_move` is `None` before the first move, then a dictionary containing
   `command`, `position`, `duration`, mean `speed`, mean `power` and `mode`.
   Move history stays available until the next preview starts.
