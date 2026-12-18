@@ -981,10 +981,11 @@ seconds at most. The dashboard sends `LASER_OFF` on release or loss of
 focus. The command itself cannot verify a held button. Its timeout runs
 independently of the browser. No jogging or renewal is allowed.
 
-**Disconnected electrical test only.** `MOTION=1` requires `enable_aim`,
-a closed interlock and fresh `LASER_ARM MOTION=1` authorization. There
-is no XY movement. The host schedules both edges of a single 250 ms
-pulse, using the cancellation and acknowledgement path described above.
+**Disconnected electrical test only.** `MOTION=1` requires `enable_aim`
+and fresh `LASER_ARM MOTION=1` authorization. If configured, the interlock
+must be closed. There is no XY movement. The host schedules both edges
+of a single 250 ms pulse using the cancellation and acknowledgement
+path described above.
 The percentage requests PWM duty, independent of `s_max`. It does not
 measure optical power. Release is subject to communication latency.
 

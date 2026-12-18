@@ -25,7 +25,7 @@ for a short stationary measurement. It is disabled by default and requires
 matching MCU firmware with stationary pulse cancellation support.
 [Stationary aiming](docs/G-Codes.md#laser_aim) supports five-second
 previews. Its optional 250 ms PWM measurement is for disconnected
-electrical testing only and requires a configured, closed interlock.
+electrical testing only. If configured, the interlock must be closed.
 An experimental [motion test](docs/G-Codes.md#synchronized-laser-motion)
 can synchronize constant M3 or speed-dependent M4 power with real G1
 moves. It requires separate configuration and explicit motion arming.

@@ -182,7 +182,7 @@ Add the following section to a configuration that already has
 #   shaping and dual carriage out of the laser profile.
 #enable_aim: False
 #   Allow LASER_AIM MOTION=1 for disconnected electrical tests only.
-#   Requires enable_motion_sync, interlock_pin and MCU laser_cancel
+#   Requires enable_motion_sync and MCU laser_cancel
 #   support. The 250 ms stationary limit is fixed. Preview needs no PWM.
 #continuous_motion: False
 #   Requires enable_motion_sync. Plan engraving and laser-off travel
@@ -209,7 +209,8 @@ Add the following section to a configuration that already has
 #   Neither changes M3, aiming, stationary tests or laser-off moves.
 #interlock_pin:
 #   Optional digital input monitored in laser mode. Logical high means
-#   closed. Until a closed signal is reported, arming is blocked.
+#   closed. If configured, a closed signal is required for arming
+#   and aiming.
 ```
 
 During physical arming Klipper sends a heartbeat about every 100 ms and
